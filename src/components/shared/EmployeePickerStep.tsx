@@ -26,6 +26,8 @@ const RECENT_LIST_SIZE = 10
 interface EmployeePickerStepProps<T extends Employee> {
   employees: T[]
   selectedEmployeeId: string
+  /** Selección múltiple: si se pasa, tiene prioridad sobre `selectedEmployeeId` (onSelect alterna cada id). */
+  selectedEmployeeIds?: string[]
   onSelect: (id: string) => void
   searchQuery: string
   onSearchQueryChange: (q: string) => void
@@ -61,6 +63,7 @@ interface EmployeePickerStepProps<T extends Employee> {
 export function EmployeePickerStep<T extends Employee>({
   employees,
   selectedEmployeeId,
+  selectedEmployeeIds,
   onSelect,
   searchQuery,
   onSearchQueryChange,
@@ -81,6 +84,19 @@ export function EmployeePickerStep<T extends Employee>({
   const [recentIds] = useState<string[]>(() => getRecentEmployeeIds())
 
   const displayList = useMemo(() => {
+    // Selección múltiple sin búsqueda: los ya seleccionados van arriba (p. ej.
+    // tras agregar un departamento completo) y luego el resto como siempre.
+    if (selectedEmployeeIds && !isSearching && selectedEmployeeIds.length > 0) {
+      const chosen = new Set(selectedEmployeeIds)
+      const picked = employees.filter((e) => chosen.has(e.id))
+      const others = employees.filter((e) => !chosen.has(e.id))
+      const byId = new Map(others.map((e) => [e.id, e]))
+      const recent = recentIds.map((id) => byId.get(id)).filter((e): e is T => Boolean(e))
+      const recentSet = new Set(recent.map((e) => e.id))
+      const rest = others.filter((e) => !recentSet.has(e.id))
+      return [...picked, ...[...recent, ...rest].slice(0, RECENT_LIST_SIZE)]
+    }
+
     if (isSearching) {
       const q = debouncedQuery.toLowerCase()
       return employees.filter(
@@ -99,9 +115,9 @@ export function EmployeePickerStep<T extends Employee>({
     const recentIdSet = new Set(recent.map((e) => e.id))
     const rest = employees.filter((e) => !recentIdSet.has(e.id))
     return [...recent, ...rest].slice(0, Math.max(RECENT_LIST_SIZE, recent.length))
-  }, [employees, isSearching, debouncedQuery, recentIds])
+  }, [employees, isSearching, debouncedQuery, recentIds, selectedEmployeeIds])
 
-  const showingRecentOnly = !isSearching && recentIds.length > 0
+  const showingRecentOnly = !isSearching && recentIds.length > 0 && !(selectedEmployeeIds && selectedEmployeeIds.length > 0)
 
   if (employees.length === 0 && emptySourceContent) {
     return (
@@ -141,7 +157,7 @@ export function EmployeePickerStep<T extends Employee>({
 
       <div className="overflow-y-auto space-y-1.5 pr-1" style={{ maxHeight }}>
         {displayList.map((emp) => {
-          const isSelected = selectedEmployeeId === emp.id
+          const isSelected = selectedEmployeeIds ? selectedEmployeeIds.includes(emp.id) : selectedEmployeeId === emp.id
           return (
             <button
               key={emp.id}

@@ -1,5 +1,6 @@
 'use client'
 
+import { formatSettlementMonth } from '@/components/shifts/OvertimeSettlementMonth'
 import Link from 'next/link'
 import { ShiftRequest } from '@/types/employee'
 import { TableRow, TableCell } from '@/components/ui/table'
@@ -94,7 +95,7 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
     subtitle = `${formatTimeHHmm(req.start_time) || ''}${formatTimeHHmm(req.end_time) ? ` - ${formatTimeHHmm(req.end_time)}` : ''}`
   } else if (resolvedType === 'horas_extras') {
     const rateLabel = req.metadata?.overtime_type === 'suplementaria_50' ? '50%' : '100%'
-    subtitle = `${req.hours} hrs (${formatTimeHHmm(req.start_time) || ''} - ${formatTimeHHmm(req.end_time) || ''}) • ${rateLabel}`
+    subtitle = `${req.hours} hrs (${formatTimeHHmm(req.start_time) || ''} - ${formatTimeHHmm(req.end_time) || ''}) • ${rateLabel}${req.metadata?.settlement_month ? ` • Se paga en ${formatSettlementMonth(req.metadata.settlement_month)}` : ''}`
   } else if (resolvedType === 'solicitud_vacaciones') {
     const days = req.metadata?.days_count || (req.hours ? Math.round(req.hours / 8) : 1)
     subtitle = `${days} día(s) de descanso legal`

@@ -1,4 +1,5 @@
 import { fetchCutDeductions } from '@/lib/payroll/cut-deductions'
+import { fetchCutShifts } from '@/lib/payroll/cut-shifts'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentOrganization } from '@/lib/org/server'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -128,13 +129,7 @@ export default async function PayrollPage({ searchParams }: PayrollPageProps) {
         .neq('status', 'anulado'),
 
       // Todas las solicitudes de turnos dentro del rango de corte
-      supabase
-        .from('shift_requests')
-        .select('*')
-        .eq('organization_id', currentOrg.id)
-        .gte('date', startDate)
-        .lte('date', endDate)
-        .order('created_at', { ascending: true }),
+      fetchCutShifts(supabase, currentOrg.id, startDate, endDate).then((data) => ({ data })),
 
       // Todas las incidencias, anticipos y llamados de atención dentro del rango.
       // Vacaciones vive únicamente en shift_requests (Novedades) — ver

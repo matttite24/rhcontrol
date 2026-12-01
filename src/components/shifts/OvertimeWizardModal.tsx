@@ -31,6 +31,8 @@ import {
   AlertTriangle,
   Calendar as CalendarIcon,
   Info,
+  Users,
+  X,
 } from 'lucide-react'
 import { printOvertimeDocument } from '@/lib/shifts/print-overtime'
 import { createOvertimeRequestAction, updateOvertimeRequestAction } from '@/lib/shifts/actions'
@@ -163,6 +165,12 @@ export function OvertimeWizardModal({
   const [isBatchMode, setIsBatchMode] = useState(false)
   const [batchWeekday, setBatchWeekday] = useState<number>(6) // Sábado por defecto
   const [batchCount, setBatchCount] = useState(3)
+  // Modo "Varios empleados": una solicitud independiente por empleado para la
+  // misma fecha y horario (ej. todo el equipo de cocina 2 horas un domingo).
+  const [isGroupMode, setIsGroupMode] = useState(false)
+  const [groupEmpIds, setGroupEmpIds] = useState<string[]>([])
+  const [groupSchedules, setGroupSchedules] = useState<Record<string, EmployeeSchedule[]>>({})
+  const [createdGroup, setCreatedGroup] = useState<{ employeeId: string; name: string; success: boolean; error?: string }[]>([])
   const [createdBatch, setCreatedBatch] = useState<{ date: string; success: boolean; error?: string }[]>([])
   const [batchProgress, setBatchProgress] = useState(0)
 
@@ -230,8 +238,8 @@ export function OvertimeWizardModal({
 
   // Comprobar si hay datos en proceso para advertir antes de cerrar
   const hasUnsavedChanges = useMemo(() => {
-    return Boolean(selectedEmpId || reason.trim() || step > 1) && step !== 4
-  }, [selectedEmpId, reason, step])
+    return Boolean(selectedEmpId || groupEmpIds.length > 0 || reason.trim() || step > 1) && step !== 4
+  }, [selectedEmpId, groupEmpIds, reason, step])
 
 
   // Identificar el horario habitual para la fecha seleccionada
@@ -251,6 +259,58 @@ export function OvertimeWizardModal({
     if (!isBatchMode || !date || batchCount <= 0) return []
     return getUpcomingWeekdayDates(date, batchWeekday, batchCount)
   }, [isBatchMode, date, batchWeekday, batchCount])
+
+  // Departamentos con sus empleados, para agregar un equipo completo de una vez.
+  const departments = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const e of employees) {
+      const name = e.department?.trim()
+      if (!name) continue
+      map.set(name, [...(map.get(name) || []), e.id])
+    }
+    return Array.from(map, ([name, ids]) => ({ name, ids })).sort((a, b) => a.name.localeCompare(b.name))
+  }, [employees])
+
+  // Empleados del grupo (modo "Varios empleados"), en el orden de la lista.
+  const groupEmployees = useMemo(
+    () => employees.filter((e) => groupEmpIds.includes(e.id)),
+    [employees, groupEmpIds]
+  )
+
+  // Horarios de los empleados del grupo: se usan los ya cargados en memoria y
+  // se consultan en un solo query los que falten.
+  useEffect(() => {
+    if (!isGroupMode || groupEmployees.length === 0) return
+    const missing = groupEmployees
+      .filter((e) => !groupSchedules[e.id] && !(e.schedules && e.schedules.length > 0))
+      .map((e) => e.id)
+    if (missing.length === 0) return
+    let active = true
+    supabase
+      .from('employee_schedules')
+      .select('*')
+      .in('employee_id', missing)
+      .then(({ data }) => {
+        if (!active) return
+        const byEmp: Record<string, EmployeeSchedule[]> = {}
+        for (const id of missing) byEmp[id] = []
+        for (const s of (data || []) as EmployeeSchedule[]) byEmp[s.employee_id]?.push(s)
+        setGroupSchedules((prev) => ({ ...prev, ...byEmp }))
+      })
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isGroupMode, groupEmployees, supabase])
+
+  // Horario habitual de un empleado del grupo para la fecha elegida.
+  const groupDaySchedule = (empId: string): EmployeeSchedule | null => {
+    if (!date) return null
+    const [y, m, d] = date.split('-').map(Number)
+    const dayName = DAYS_OF_WEEK_MAP[new Date(y, m - 1, d).getDay()]
+    const own = groupSchedules[empId] ?? employees.find((e) => e.id === empId)?.schedules ?? []
+    return own.find((s) => s.day_of_week === dayName) || null
+  }
 
   // Cálculo de horas trabajadas
   const calculatedHours = useMemo(() => {
@@ -323,6 +383,47 @@ export function OvertimeWizardModal({
     return null
   }, [activeDaySchedule, startTime, endTime, hasSecondRange, startTime2, endTime2, isHoliday])
 
+  // Modo grupo: empleados cuyo horario habitual se solapa con las horas extras.
+  // Misma regla que scheduleOverlapWarning, evaluada por empleado.
+  const groupConflicts = useMemo(() => {
+    if (!isGroupMode || !startTime || !endTime || isHoliday) return []
+    const toInterval = (from: string, to: string): [number, number] => {
+      const s = parseTimeToMinutes(from)
+      let e = parseTimeToMinutes(to)
+      if (e <= s) e += 24 * 60
+      return [s, e]
+    }
+    const ranges = [[startTime, endTime]]
+    if (hasSecondRange && startTime2 && endTime2) ranges.push([startTime2, endTime2])
+    const out: { emp: EmployeeWithSchedule; message: string }[] = []
+    for (const emp of groupEmployees) {
+      const sch = groupDaySchedule(emp.id)
+      if (!sch || !sch.is_workday) continue
+      const shifts = [[sch.start_time_1 || '08:00', sch.end_time_1 || '13:00']]
+      if (sch.has_split_shift) shifts.push([sch.start_time_2 || '14:00', sch.end_time_2 || '18:00'])
+      let message: string | null = null
+      for (const [rf, rt] of ranges) {
+        const [oS, oE] = toInterval(rf, rt)
+        for (const [sf, st] of shifts) {
+          const [sS, sE] = toInterval(sf, st)
+          if (!message && intervalsOverlap(oS, oE, sS, sE)) message = `se solapa con su turno regular (${sf} a ${st})`
+        }
+      }
+      if (message) out.push({ emp, message })
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isGroupMode, groupEmployees, groupSchedules, date, startTime, endTime, hasSecondRange, startTime2, endTime2, isHoliday])
+
+  // Recargo de un empleado del grupo: el elegido manualmente, o el sugerido
+  // según SU horario (día libre o feriado => 100%, día laboral => 50%).
+  const groupOvertimeTypeFor = (empId: string): 'suplementaria_50' | 'extraordinaria_100' => {
+    if (overtimeTypeTouched) return overtimeType
+    const sch = groupDaySchedule(empId)
+    if (isHoliday || (sch && !sch.is_workday)) return 'extraordinaria_100'
+    return 'suplementaria_50'
+  }
+
   // Detectar si la fecha seleccionada corresponde a un feriado registrado
   const matchedHoliday = useMemo(() => {
     if (!date) return null
@@ -370,6 +471,9 @@ export function OvertimeWizardModal({
     setBatchCount(3)
     setCreatedBatch([])
     setBatchProgress(0)
+    setIsGroupMode(false)
+    setGroupEmpIds([])
+    setCreatedGroup([])
   }
 
   function handleRequestClose() {
@@ -394,7 +498,7 @@ export function OvertimeWizardModal({
   }
 
   async function handleCreateRequest() {
-    if (!selectedEmpId || !date || !startTime || !endTime || !reason.trim()) {
+    if ((isGroupMode ? groupEmpIds.length === 0 : !selectedEmpId) || !date || !startTime || !endTime || !reason.trim()) {
       toast.error('Completa todos los campos obligatorios.')
       return
     }
@@ -411,6 +515,15 @@ export function OvertimeWizardModal({
 
     if (isEditMode) {
       await handleUpdateRequest()
+      return
+    }
+
+    if (isGroupMode) {
+      if (groupConflicts.length > 0) {
+        toast.error('Hay empleados con el horario solapado. Quítalos del grupo para continuar.')
+        return
+      }
+      await handleCreateGroupRequests()
       return
     }
 
@@ -558,6 +671,71 @@ export function OvertimeWizardModal({
     }
   }
 
+  /**
+   * Crea una solicitud independiente por empleado del grupo (misma fecha,
+   * horario y motivo). Cada una queda como su propia fila, aprobable y
+   * editable por separado. Promise.allSettled: un fallo puntual (p. ej. una
+   * solicitud duplicada) no descarta el resto, y se reporta quién falló.
+   */
+  async function handleCreateGroupRequests() {
+    setLoading(true)
+    setBatchProgress(0)
+    try {
+      const results = await Promise.allSettled(
+        groupEmployees.map((emp) => {
+          const sch = groupDaySchedule(emp.id)
+          return createOvertimeRequestAction({
+            organizationId,
+            employeeId: emp.id,
+            date,
+            startTime,
+            endTime,
+            startTime2: extraStart2,
+            endTime2: extraEnd2,
+            hours: calculatedHours,
+            reason,
+            overtimeType: groupOvertimeTypeFor(emp.id),
+            isHoliday,
+            isWorkday: isHoliday ? false : sch ? sch.is_workday : null,
+          }).then((r) => {
+            setBatchProgress((p) => p + 1)
+            return r
+          })
+        })
+      )
+
+      const summary = results.map((r, i) => {
+        const emp = groupEmployees[i]
+        if (r.status === 'fulfilled' && r.value.success) {
+          return { employeeId: emp.id, name: emp.full_name, success: true }
+        }
+        const error = r.status === 'fulfilled' ? r.value.error : (r.reason as Error)?.message
+        return { employeeId: emp.id, name: emp.full_name, success: false, error: error || 'Error desconocido' }
+      })
+
+      summary.filter((s) => s.success).forEach((s) => pushRecentEmployeeId(s.employeeId))
+      setCreatedGroup(summary)
+      setStep(4)
+
+      const successCount = summary.filter((s) => s.success).length
+      if (successCount === summary.length) {
+        toast.success(`${successCount} solicitudes de horas extras generadas con éxito.`)
+      } else if (successCount > 0) {
+        toast.info(`${successCount} de ${summary.length} solicitudes generadas. Revisa las que fallaron.`)
+      } else {
+        toast.error('No se pudo generar ninguna solicitud del grupo.')
+      }
+
+      if (onSuccess) onSuccess()
+      router.refresh()
+    } catch (err) {
+      console.error(err)
+      toast.error((err as Error).message || 'Error al generar las solicitudes del grupo.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   function handlePrintDocument() {
     printOvertimeDocument({
       organization: organization || { name: organizationName },
@@ -595,7 +773,9 @@ export function OvertimeWizardModal({
       </select>
       {!overtimeTypeTouched && (
         <p className="text-xs text-muted-foreground italic">
-          Sugerido automáticamente según el horario habitual{isHoliday ? ' y el feriado marcado' : ''}.
+          {isGroupMode
+            ? 'Se sugiere por empleado según su horario habitual (día libre o feriado = 100%).'
+            : `Sugerido automáticamente según el horario habitual${isHoliday ? ' y el feriado marcado' : ''}.`}
           {isBatchMode && ' Se aplica igual a todas las fechas del lote.'}
         </p>
       )}
@@ -658,19 +838,86 @@ export function OvertimeWizardModal({
                     Paso 1: Selecciona el empleado
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Elige a la persona a la que se le autorizarán las horas extras.
+                    {isGroupMode ? 'Marca a todas las personas a las que se les autorizarán las mismas horas extras.' : 'Elige a la persona a la que se le autorizarán las horas extras.'}
                   </p>
                 </div>
+
+                {!isEditMode && (
+                  <label
+                    htmlFor="group_mode"
+                    className="flex items-center gap-2.5 p-3 rounded-xl border bg-muted/10 cursor-pointer select-none"
+                  >
+                    <input
+                      id="group_mode"
+                      type="checkbox"
+                      checked={isGroupMode}
+                      onChange={(e) => {
+                        setIsGroupMode(e.target.checked)
+                        if (e.target.checked) setIsBatchMode(false)
+                      }}
+                      className="h-4 w-4 rounded border-input cursor-pointer accent-primary"
+                    />
+                    <div className="text-xs">
+                      <span className="font-medium text-foreground">Varios empleados</span>
+                      <p className="text-xs text-muted-foreground">
+                        Genera una solicitud por empleado para la misma fecha y horario (ej. todo el equipo de cocina).
+                      </p>
+                    </div>
+                  </label>
+                )}
 
                 <EmployeePickerStep
                   employees={employees}
                   selectedEmployeeId={selectedEmpId}
+                  selectedEmployeeIds={isGroupMode ? groupEmpIds : undefined}
                   onSelect={(id) => {
+                    if (isGroupMode) {
+                      setGroupEmpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+                      return
+                    }
                     setSelectedEmpId(id)
                     pushRecentEmployeeId(id)
                   }}
                   searchQuery={searchQuery}
                   onSearchQueryChange={setSearchQuery}
+                  header={
+                    isGroupMode ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                            <Users className="h-3.5 w-3.5 text-primary" />
+                            {groupEmpIds.length} {groupEmpIds.length === 1 ? 'seleccionado' : 'seleccionados'}
+                          </span>
+                          {groupEmpIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setGroupEmpIds([])}
+                              className="text-muted-foreground hover:text-foreground cursor-pointer"
+                            >
+                              Limpiar
+                            </button>
+                          )}
+                        </div>
+                        {departments.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs text-muted-foreground">Agregar departamento:</span>
+                            {departments.map((dept) => (
+                              <button
+                                key={dept.name}
+                                type="button"
+                                onClick={() =>
+                                  setGroupEmpIds((prev) => Array.from(new Set([...prev, ...dept.ids])))
+                                }
+                                className="rounded-full border border-primary/30 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/10 cursor-pointer"
+                              >
+                                {dept.name} ({dept.ids.length})
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : undefined
+                  }
                 />
               </div>
             )}
@@ -686,6 +933,30 @@ export function OvertimeWizardModal({
                     Define la fecha, el horario y el tipo de recargo a aplicar.
                   </p>
                 </div>
+
+                {isGroupMode && (
+                  <div className="p-3 rounded-xl border bg-muted/20 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                      <Users className="h-4 w-4 text-primary" />
+                      {groupEmployees.length} {groupEmployees.length === 1 ? 'empleado' : 'empleados'} en el grupo
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {groupEmployees.map((emp) => (
+                        <Badge key={emp.id} variant="outline" className="gap-1 text-xs font-normal">
+                          {emp.full_name}
+                          <button
+                            type="button"
+                            aria-label={`Quitar a ${emp.full_name} del grupo`}
+                            onClick={() => setGroupEmpIds((prev) => prev.filter((x) => x !== emp.id))}
+                            className="rounded-full hover:bg-muted cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Tarjeta de Referencia del Empleado y Horario Regular de la Fecha */}
                 {selectedEmp && (
@@ -734,7 +1005,7 @@ export function OvertimeWizardModal({
                     sola fecha — ej. "Sábado" x 3 = próximos 3 sábados. No
                     aplica en edición: se está editando una única solicitud ya
                     existente, no generando un lote nuevo. */}
-                {!isEditMode && (
+                {!isEditMode && !isGroupMode && (
                   <label
                     htmlFor="batch_mode"
                     className="flex items-center gap-2.5 p-3 rounded-xl border bg-muted/10 cursor-pointer select-none"
@@ -925,6 +1196,35 @@ export function OvertimeWizardModal({
                   </button>
                 )}
 
+                {isGroupMode && groupConflicts.length > 0 && (
+                  <div className="space-y-2 p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs animate-in fade-in-50">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span className="font-bold">
+                        {groupConflicts.length} {groupConflicts.length === 1 ? 'empleado tiene' : 'empleados tienen'} el horario solapado:
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 pl-6">
+                      {groupConflicts.map(({ emp, message }) => (
+                        <li key={emp.id} className="flex items-center justify-between gap-2">
+                          <span>
+                            <strong>{emp.full_name}</strong> {message}
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 shrink-0 border-destructive/30 text-destructive hover:bg-destructive/10 cursor-pointer"
+                            onClick={() => setGroupEmpIds((prev) => prev.filter((x) => x !== emp.id))}
+                          >
+                            Quitar del grupo
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {/* Alerta si hay Solapamiento con la Jornada Regular */}
                 {scheduleOverlapWarning ? (
                   <div className="flex items-start gap-2.5 p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs animate-in fade-in-50">
@@ -979,16 +1279,46 @@ export function OvertimeWizardModal({
                 <div className="rounded-xl border bg-card p-4 space-y-2.5 text-xs">
                   <h4 className="font-bold text-foreground flex items-center gap-1.5 border-b pb-2">
                     <FileText className="h-3.5 w-3.5 text-primary" />
-                    {isBatchMode ? `Resumen de la Autorización (${batchDates.length} solicitudes)` : 'Resumen de la Autorización'}
+                    {isBatchMode
+                      ? `Resumen de la Autorización (${batchDates.length} solicitudes)`
+                      : isGroupMode
+                        ? `Resumen de la Autorización (${groupEmployees.length} solicitudes)`
+                        : 'Resumen de la Autorización'}
                   </h4>
                   <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                    <div>Empleado: <span className="font-medium text-foreground">{selectedEmp?.full_name}</span></div>
+                    {isGroupMode ? (
+                      <div className="col-span-2">
+                        <span>Empleados:</span>
+                        <div className="flex flex-wrap gap-1.5 mt-1">
+                          {groupEmployees.map((emp) => (
+                            <Badge key={emp.id} variant="outline" className="text-xs bg-primary/5 border-primary/20 text-primary">
+                              {emp.full_name}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>Empleado: <span className="font-medium text-foreground">{selectedEmp?.full_name}</span></div>
+                    )}
                     {!isBatchMode && (
                       <div>Fecha Autorizada: <span className="font-medium text-foreground">{formatLongDate(date)}</span></div>
                     )}
                     <div>Jornada Extra: <span className="font-medium font-mono text-foreground">{startTime} a {endTime}{hasSecondRange ? ` y ${startTime2} a ${endTime2}` : ''}</span></div>
                     <div>Duración por fecha: <span className="font-medium font-mono text-primary">{calculatedHours} horas</span></div>
-                    <div className="col-span-2">Recargo: <span className="font-medium text-foreground">{overtimeType === 'suplementaria_50' ? '50% (Suplementaria)' : '100% (Extraordinaria)'}</span></div>
+                    <div className="col-span-2">
+                      Recargo:{' '}
+                      <span className="font-medium text-foreground">
+                        {isGroupMode && !overtimeTypeTouched
+                          ? (() => {
+                              const n100 = groupEmployees.filter((e) => groupOvertimeTypeFor(e.id) === 'extraordinaria_100').length
+                              const n50 = groupEmployees.length - n100
+                              return [n50 > 0 && `${n50} al 50% (Suplementaria)`, n100 > 0 && `${n100} al 100% (Extraordinaria)`].filter(Boolean).join(' · ')
+                            })()
+                          : overtimeType === 'suplementaria_50'
+                            ? '50% (Suplementaria)'
+                            : '100% (Extraordinaria)'}
+                      </span>
+                    </div>
                     {isBatchMode && (
                       <div className="col-span-2">
                         <span>Fechas:</span>
@@ -1060,6 +1390,59 @@ export function OvertimeWizardModal({
 
                 <div className="rounded-xl border bg-muted/20 p-3 text-xs text-muted-foreground">
                   <span className="font-medium text-foreground">Empleado:</span> {selectedEmp?.full_name} ·{' '}
+                  <span className="font-medium text-foreground">Horario:</span> {startTime} a {endTime}{hasSecondRange ? ` y ${startTime2} a ${endTime2}` : ''} ({calculatedHours} horas c/u)
+                </div>
+              </div>
+            )}
+
+            {/* PASO 4 (modo grupo): Resultado de las solicitudes por empleado */}
+            {step === 4 && isGroupMode && createdGroup.length > 0 && (
+              <div className="space-y-5 animate-in fade-in-50 duration-200">
+                {(() => {
+                  const successCount = createdGroup.filter((g) => g.success).length
+                  const allSucceeded = successCount === createdGroup.length
+                  return (
+                    <div
+                      className={cn(
+                        'flex items-center gap-3 p-3.5 rounded-xl border text-xs',
+                        allSucceeded
+                          ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-400'
+                      )}
+                    >
+                      {allSucceeded ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <AlertTriangle className="h-5 w-5 shrink-0" />}
+                      <div>
+                        <span className="font-bold">
+                          {successCount} de {createdGroup.length} solicitudes generadas
+                        </span>
+                        <p className="mt-0.5 opacity-90">
+                          {allSucceeded
+                            ? 'Todas se registraron como Pendiente de Aprobación. Puedes imprimir cada documento desde el listado de solicitudes.'
+                            : 'Revisa los empleados que fallaron abajo; el resto ya quedó registrado.'}
+                        </p>
+                      </div>
+                    </div>
+                  )
+                })()}
+
+                <div className="rounded-xl border bg-card divide-y">
+                  {createdGroup.map((entry) => (
+                    <div key={entry.employeeId} className="flex items-center justify-between gap-3 p-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        {entry.success ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+                        )}
+                        <span className="font-medium text-foreground">{entry.name}</span>
+                      </div>
+                      {!entry.success && <span className="text-destructive text-xs text-right">{entry.error}</span>}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border bg-muted/20 p-3 text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">Fecha:</span> {formatLongDate(date)} ·{' '}
                   <span className="font-medium text-foreground">Horario:</span> {startTime} a {endTime}{hasSecondRange ? ` y ${startTime2} a ${endTime2}` : ''} ({calculatedHours} horas c/u)
                 </div>
               </div>
@@ -1166,7 +1549,7 @@ export function OvertimeWizardModal({
                   type="button"
                   size="sm"
                   onClick={() => setStep(2)}
-                  disabled={!selectedEmpId}
+                  disabled={isGroupMode ? groupEmpIds.length === 0 : !selectedEmpId}
                   className="gap-1.5 cursor-pointer font-medium"
                 >
                   Siguiente: Horario
@@ -1186,6 +1569,7 @@ export function OvertimeWizardModal({
                     (hasSecondRange && (!startTime2 || !endTime2)) ||
                     calculatedHours <= 0 ||
                     Boolean(scheduleOverlapWarning) ||
+                    (isGroupMode && groupConflicts.length > 0) ||
                     (isBatchMode && batchDates.length === 0)
                   }
                   className="gap-1.5 cursor-pointer font-medium"
@@ -1206,18 +1590,18 @@ export function OvertimeWizardModal({
                   {loading ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      {isEditMode ? 'Guardando...' : isBatchMode ? `Generando ${batchProgress}/${batchDates.length}...` : 'Generando...'}
+                      {isEditMode ? 'Guardando...' : isBatchMode ? `Generando ${batchProgress}/${batchDates.length}...` : isGroupMode ? `Generando ${batchProgress}/${groupEmployees.length}...` : 'Generando...'}
                     </>
                   ) : (
                     <>
                       <CheckCircle2 className="h-4 w-4" />
-                      {isEditMode ? 'Guardar Cambios' : isBatchMode ? `Generar ${batchDates.length} Solicitudes` : 'Generar Solicitud'}
+                      {isEditMode ? 'Guardar Cambios' : isBatchMode ? `Generar ${batchDates.length} Solicitudes` : isGroupMode ? `Generar ${groupEmployees.length} Solicitudes` : 'Generar Solicitud'}
                     </>
                   )}
                 </Button>
               )}
 
-              {step === 4 && !isBatchMode && (
+              {step === 4 && !isBatchMode && !isGroupMode && (
                 <Button
                   type="button"
                   size="sm"

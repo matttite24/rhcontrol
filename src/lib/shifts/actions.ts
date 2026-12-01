@@ -1385,3 +1385,87 @@ export async function updateOvertimeRequestAction(params: UpdateOvertimeRequestP
     return { success: false, error: err?.message || 'Error inesperado al editar la solicitud de horas extras' }
   }
 }
+
+/**
+ * Asigna (o quita, con `null`) el mes de liquidación de una solicitud de horas
+ * extras: el mes de rol ('YYYY-MM') en el que se paga, aunque se haya trabajado
+ * en otro (p. ej. 31-oct pagado en noviembre). Solo cambia a qué rol entra; la
+ * fecha, el horario y el documento firmado no se tocan. Funciona también con
+ * solicitudes ya aprobadas: el trigger enforce_closed_payroll_lock permite este
+ * cambio mientras ni el mes anterior ni el nuevo tengan un rol cerrado.
+ */
+export async function setOvertimeSettlementMonthAction(
+  requestId: string,
+  settlementMonth: string | null
+): Promise<{ success: boolean; data?: ShiftRequest; error?: string }> {
+  try {
+    if (settlementMonth !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(settlementMonth)) {
+      return { success: false, error: 'Mes de liquidación inválido.' }
+    }
+
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) {
+      return { success: false, error: 'No autenticado. Inicia sesión nuevamente.' }
+    }
+
+    const { data: existing, error: fetchError } = await supabase
+      .from('shift_requests')
+      .select('id, request_type, status, date, metadata')
+      .eq('id', requestId)
+      .single()
+
+    if (fetchError || !existing) {
+      return { success: false, error: 'No se encontró la solicitud.' }
+    }
+    if (existing.request_type !== 'horas_extras') {
+      return { success: false, error: 'El mes de liquidación solo aplica a horas extras.' }
+    }
+    if (existing.status !== 'pendiente' && existing.status !== 'aprobado') {
+      return { success: false, error: 'Solo se puede asignar a solicitudes pendientes o aprobadas.' }
+    }
+    // Liquidar antes del mes trabajado no tiene sentido.
+    if (settlementMonth && settlementMonth < String(existing.date).slice(0, 7)) {
+      return { success: false, error: 'El mes de liquidación no puede ser anterior al mes trabajado.' }
+    }
+
+    const metadata = { ...((existing.metadata || {}) as Record<string, any>) }
+    if (settlementMonth && settlementMonth !== String(existing.date).slice(0, 7)) {
+      metadata.settlement_month = settlementMonth
+    } else {
+      // Mismo mes que la fecha trabajada = comportamiento normal, sin override.
+      delete metadata.settlement_month
+    }
+
+    const { data, error } = await supabase
+      .from('shift_requests')
+      .update({ metadata, updated_at: new Date().toISOString() })
+      .eq('id', requestId)
+      .select(
+        `
+        *,
+        employee:employees (
+          id,
+          full_name,
+          national_id,
+          department,
+          position,
+          avatar_url
+        )
+      `
+      )
+      .single()
+
+    if (error) return { success: false, error: error.message }
+
+    revalidatePath('/shifts/requests')
+    revalidatePath('/shifts/calendar')
+    revalidatePath('/payroll')
+    return { success: true, data: data as ShiftRequest }
+  } catch (err: any) {
+    console.error('Catch en setOvertimeSettlementMonthAction:', err)
+    return { success: false, error: err?.message || 'Error inesperado al asignar el mes de liquidación' }
+  }
+}

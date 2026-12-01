@@ -491,6 +491,21 @@ export interface PayrollOvertimeAdjustment {
   updated_at: string
 }
 
+export type DecimalAdjustmentConcept = 'decimo_tercero' | 'decimo_cuarto' | 'fondos_reserva'
+
+/** Ajuste de centavos (±) a un décimo/fondo de reserva de un empleado en un rol en borrador. */
+export interface PayrollDecimalAdjustment {
+  id: string
+  organization_id: string
+  payroll_report_id: string
+  employee_id: string
+  concept: DecimalAdjustmentConcept
+  delta: number
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
 export type PayrollOvertimeAdjustmentInsert = Omit<
   PayrollOvertimeAdjustment,
   'id' | 'created_at' | 'updated_at' | 'created_by'

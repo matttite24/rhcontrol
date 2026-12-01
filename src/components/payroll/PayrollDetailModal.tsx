@@ -20,7 +20,7 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { toast } from '@/components/ui/toast'
-import { upsertOvertimeAdjustmentAction, deleteOvertimeAdjustmentAction } from '@/lib/payroll/actions'
+import { upsertOvertimeAdjustmentAction, deleteOvertimeAdjustmentAction, setDecimalAdjustmentAction } from '@/lib/payroll/actions'
 import { formatDateWeekdayEs } from '@/lib/shifts/format'
 import {
   DollarSign,
@@ -95,6 +95,8 @@ export interface PayrollEmployeeCalculation {
   decimoCuarto: number
   fondosReserva: number
   totalDecimalsMonthly: number
+  /** Ajuste manual de centavos (±) por concepto, solo en borrador. Ausente en snapshots viejos. */
+  decimalAdjustments?: { decimo_tercero: number; decimo_cuarto: number; fondos_reserva: number }
 
   totalIncome: number
 
@@ -215,6 +217,9 @@ export function PayrollDetailModal({
   const [actualHoursInput, setActualHoursInput] = useState('')
   const [reasonInput, setReasonInput] = useState('')
   const [savingId, setSavingId] = useState<string | null>(null)
+  const [editingDecimals, setEditingDecimals] = useState(false)
+  const [decimalInputs, setDecimalInputs] = useState<Record<string, string>>({})
+  const [savingDecimals, setSavingDecimals] = useState(false)
 
   const shiftRequestsById = useMemo(
     () => new Map((item?.rawShiftRequests || []).map((r) => [r.id, r])),
@@ -314,6 +319,108 @@ export function PayrollDetailModal({
     } finally {
       setSavingId(null)
     }
+  }
+
+  type DecimalConcept = 'decimo_tercero' | 'decimo_cuarto' | 'fondos_reserva'
+
+  // Décimos con valor en este empleado (los que se pueden ajustar).
+  const decimalRows: { concept: DecimalConcept; label: string; value: number }[] = [
+    { concept: 'decimo_tercero' as const, label: '13er Sueldo (Mensualizado)', value: item.decimoTercero },
+    { concept: 'decimo_cuarto' as const, label: '14to Sueldo (Mensualizado)', value: item.decimoCuarto },
+    { concept: 'fondos_reserva' as const, label: 'Fondos de Reserva (8.33%)', value: item.fondosReserva },
+  ].filter((r) => r.value > 0)
+  const canEditDecimals =
+    canEditAdjustments && !item.isOwnerManager && !item.accumulateDecimals && decimalRows.length > 0
+
+  function startEditingDecimals() {
+    setDecimalInputs(Object.fromEntries(decimalRows.map((r) => [r.concept, r.value.toFixed(2)])))
+    setEditingDecimals(true)
+  }
+
+  /**
+   * Guarda los valores finales escritos por el usuario. Por cada décimo guarda
+   * solo la diferencia (±) contra lo calculado por el sistema; tope ±$0.10.
+   */
+  async function handleSaveDecimals() {
+    if (!payrollReportId || !organizationId || !item) return
+    const changes: { concept: DecimalConcept; delta: number }[] = []
+    for (const row of decimalRows) {
+      const typed = Number((decimalInputs[row.concept] ?? '').replace(',', '.'))
+      if (!Number.isFinite(typed) || typed < 0) {
+        toast.error(`Valor inválido en ${row.label}.`)
+        return
+      }
+      const currentDelta = item.decimalAdjustments?.[row.concept] ?? 0
+      const base = Math.round((row.value - currentDelta) * 100) / 100
+      const delta = Math.round((typed - base) * 100) / 100
+      if (Math.abs(delta) > 0.1) {
+        toast.error(`${row.label}: solo se admiten diferencias de hasta ±$0.10 respecto al valor calculado.`)
+        return
+      }
+      if (delta !== currentDelta) changes.push({ concept: row.concept, delta })
+    }
+    if (changes.length === 0) {
+      setEditingDecimals(false)
+      return
+    }
+    setSavingDecimals(true)
+    try {
+      for (const c of changes) {
+        const result = await setDecimalAdjustmentAction({
+          organizationId,
+          payrollReportId,
+          employeeId: item.employeeId,
+          concept: c.concept,
+          delta: c.delta,
+        })
+        if (!result.success) {
+          toast.error('No se pudo ajustar', result.error || 'Ocurrió un error inesperado.')
+          return
+        }
+      }
+      setEditingDecimals(false)
+      router.refresh()
+    } catch (err) {
+      console.error(err)
+      toast.error('Error al ajustar los centavos.')
+    } finally {
+      setSavingDecimals(false)
+    }
+  }
+
+  const renderDecimalRow = (concept: DecimalConcept, label: string, value: number) => {
+    const delta = item.decimalAdjustments?.[concept] ?? 0
+    return (
+      <div className="flex justify-between items-center bg-emerald-500/5 px-2 py-1 rounded-md gap-2">
+        <span className="text-emerald-700 dark:text-emerald-400 font-medium">{label}</span>
+        {editingDecimals ? (
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-emerald-700 dark:text-emerald-400">$</span>
+            <Input
+              inputMode="decimal"
+              value={decimalInputs[concept] ?? ''}
+              onChange={(e) => setDecimalInputs((prev) => ({ ...prev, [concept]: e.target.value }))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveDecimals()
+                if (e.key === 'Escape') setEditingDecimals(false)
+              }}
+              disabled={savingDecimals}
+              aria-label={`Valor de ${label}`}
+              className="h-7 w-24 text-right font-mono text-xs"
+            />
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            {delta !== 0 && (
+              <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400" title="Ajuste manual de centavos">
+                ({delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(2)})
+              </span>
+            )}
+            <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400">+${value.toFixed(2)}</span>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -478,10 +585,33 @@ export function PayrollDetailModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Columna Ingresos */}
                 <div className="rounded-xl border bg-card p-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-3">
-                    <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
-                    Rubros de Ingreso
-                  </h4>
+                  <div className="flex items-center justify-between gap-2 mb-3 min-h-7">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                      <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
+                      Rubros de Ingreso
+                    </h4>
+                    {canEditDecimals &&
+                      (editingDecimals ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={savingDecimals} onClick={handleSaveDecimals}>
+                            {savingDecimals ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Guardar'}
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={savingDecimals} onClick={() => setEditingDecimals(false)}>
+                            Cancelar
+                          </Button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={startEditingDecimals}
+                          aria-label="Editar décimos para ajustar centavos"
+                          title="Editar décimos (ajuste de centavos)"
+                          className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      ))}
+                  </div>
                   <div className="space-y-1.5 text-xs">
                     <div className="flex justify-between items-center">
                       <span className="text-muted-foreground">Sueldo Base</span>
@@ -532,24 +662,9 @@ export function PayrollDetailModal({
                     ) : (
                       !item.accumulateDecimals && (
                         <div className="space-y-1.5 pt-1">
-                          {item.decimoTercero > 0 && (
-                            <div className="flex justify-between items-center bg-emerald-500/5 px-2 py-1 rounded-md">
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">13er Sueldo (Mensualizado)</span>
-                              <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400">+${item.decimoTercero.toFixed(2)}</span>
-                            </div>
-                          )}
-                          {item.decimoCuarto > 0 && (
-                            <div className="flex justify-between items-center bg-emerald-500/5 px-2 py-1 rounded-md">
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">14to Sueldo (Mensualizado)</span>
-                              <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400">+${item.decimoCuarto.toFixed(2)}</span>
-                            </div>
-                          )}
-                          {item.fondosReserva > 0 && (
-                            <div className="flex justify-between items-center bg-emerald-500/5 px-2 py-1 rounded-md">
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">Fondos de Reserva (8.33%)</span>
-                              <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400">+${item.fondosReserva.toFixed(2)}</span>
-                            </div>
-                          )}
+                          {item.decimoTercero > 0 && renderDecimalRow('decimo_tercero', '13er Sueldo (Mensualizado)', item.decimoTercero)}
+                          {item.decimoCuarto > 0 && renderDecimalRow('decimo_cuarto', '14to Sueldo (Mensualizado)', item.decimoCuarto)}
+                          {item.fondosReserva > 0 && renderDecimalRow('fondos_reserva', 'Fondos de Reserva (8.33%)', item.fondosReserva)}
                         </div>
                       )
                     )}

@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { calculatePayroll } from '@/lib/payroll/calculate'
 import { fetchCutDeductions } from '@/lib/payroll/cut-deductions'
+import { fetchCutShifts } from '@/lib/payroll/cut-shifts'
 import {
   Employee,
   EmployeeSalary,
@@ -12,6 +13,8 @@ import {
   ShiftRequest,
   Incident,
   PayrollOvertimeAdjustment,
+  PayrollDecimalAdjustment,
+  DecimalAdjustmentConcept,
   QuincenaPayment,
 } from '@/types/employee'
 
@@ -118,6 +121,72 @@ export async function deleteOvertimeAdjustmentAction(
 }
 
 /**
+ * Fija el ajuste de centavos (±, en dólares) de un décimo / fondo de reserva
+ * de un empleado en un rol en borrador. `delta = 0` quita el ajuste. Tope de
+ * ±0.10: es solo para diferencias de redondeo con el sistema contable.
+ */
+export async function setDecimalAdjustmentAction(input: {
+  organizationId: string
+  payrollReportId: string
+  employeeId: string
+  concept: DecimalAdjustmentConcept
+  delta: number
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) return { success: false, error: 'No autenticado.' }
+
+    const delta = Math.round(input.delta * 100) / 100
+    if (!Number.isFinite(delta) || Math.abs(delta) > 0.1) {
+      return { success: false, error: 'El ajuste solo puede ser de hasta ±$0.10.' }
+    }
+
+    const { data: report } = await supabase
+      .from('payroll_reports')
+      .select('status')
+      .eq('id', input.payrollReportId)
+      .single()
+
+    if (!report || report.status !== 'borrador') {
+      return { success: false, error: 'Este rol ya fue generado y no admite más ajustes.' }
+    }
+
+    if (delta === 0) {
+      const { error } = await supabase
+        .from('payroll_decimal_adjustments')
+        .delete()
+        .eq('payroll_report_id', input.payrollReportId)
+        .eq('employee_id', input.employeeId)
+        .eq('concept', input.concept)
+      if (error) return { success: false, error: error.message }
+    } else {
+      const { error } = await supabase.from('payroll_decimal_adjustments').upsert(
+        {
+          organization_id: input.organizationId,
+          payroll_report_id: input.payrollReportId,
+          employee_id: input.employeeId,
+          concept: input.concept,
+          delta,
+          created_by: user.id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'payroll_report_id,employee_id,concept' }
+      )
+      if (error) return { success: false, error: error.message }
+    }
+
+    revalidatePath(`/payroll/history/${input.payrollReportId}`)
+    return { success: true }
+  } catch (err) {
+    console.error(err)
+    return { success: false, error: 'Ocurrió un error inesperado.' }
+  }
+}
+
+/**
  * Cierra un rol en borrador: recalcula el snapshot con los ajustes de
  * Novedades ya aplicados, lo fija como definitivo (status 'cerrado') y ya no
  * admite más cambios — ni de Novedades ni de recálculo. Este es el botón
@@ -163,6 +232,7 @@ export async function generatePayrollReportAction(
       { data: shiftsData },
       { data: incidentsData },
       { data: adjustmentsData },
+      { data: decimalAdjustmentsData },
       { data: quincenaPaymentsData },
     ] = await Promise.all([
       empQuery,
@@ -176,13 +246,7 @@ export async function generatePayrollReportAction(
         .eq('organization_id', organizationId)
         .eq('is_recurring', true)
         .neq('status', 'anulado'),
-      supabase
-        .from('shift_requests')
-        .select('*')
-        .eq('organization_id', organizationId)
-        .gte('date', startDate)
-        .lte('date', endDate)
-        .order('created_at', { ascending: true }),
+      fetchCutShifts(supabase, organizationId, startDate, endDate).then((data) => ({ data })),
       // Vacaciones vive únicamente en shift_requests (Novedades) — ver
       // createVacationRequestAction. Se excluye aquí también: este cálculo
       // queda congelado en el snapshot final al Generar, así que si no se
@@ -198,6 +262,10 @@ export async function generatePayrollReportAction(
         .order('created_at', { ascending: true }),
       supabase
         .from('payroll_overtime_adjustments')
+        .select('*')
+        .eq('payroll_report_id', payrollReportId),
+      supabase
+        .from('payroll_decimal_adjustments')
         .select('*')
         .eq('payroll_report_id', payrollReportId),
       // Anticipos quincenales pagados en el mes que cierra el corte (igual que
@@ -225,6 +293,7 @@ export async function generatePayrollReportAction(
       rawShifts: (shiftsData || []) as ShiftRequest[],
       rawIncidents: (incidentsData || []) as Incident[],
       overtimeAdjustments: (adjustmentsData || []) as PayrollOvertimeAdjustment[],
+      decimalAdjustments: (decimalAdjustmentsData || []) as PayrollDecimalAdjustment[],
       rawQuincenaPayments: (quincenaPaymentsData || []) as QuincenaPayment[],
     })
 

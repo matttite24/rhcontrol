@@ -53,6 +53,7 @@ import { getShiftRequestCode } from '@/lib/incidents/sequence'
 import { getInitials, formatLongDate } from '@/lib/shifts/format'
 import { cn } from '@/lib/utils'
 import { useClosedPayrollLock } from '@/hooks/use-closed-payroll-lock'
+import { OvertimeSettlementMonth } from '@/components/shifts/OvertimeSettlementMonth'
 import { ClosedPayrollLockNotice } from '@/components/shared/ClosedPayrollLockNotice'
 import { formatTimeHHmm, recoveryRanges, recoveryHours } from '@/lib/shifts/time'
 import { roundMoney } from '@/lib/utils/money'
@@ -120,7 +121,14 @@ export function ShiftRequestDetailModal({
 
   const orgId = request?.organization_id
   // Una novedad aprobada incluida en un rol ya generado queda en solo lectura.
-  const payrollLock = useClosedPayrollLock(orgId, request?.employee_id, request?.date, request?.status === 'aprobado')
+  // Con mes de liquidación (horas extras), el bloqueo depende de ESE mes, no de la fecha trabajada.
+  const settlementMonth = request?.metadata?.settlement_month as string | undefined
+  const payrollLock = useClosedPayrollLock(
+    orgId,
+    request?.employee_id,
+    settlementMonth ? `${settlementMonth}-01` : request?.date,
+    request?.status === 'aprobado'
+  )
 
   // La organización activa normalmente llega ya resuelta desde el servidor
   // (evita un round-trip en cada apertura del modal). Solo se refetch como
@@ -848,6 +856,19 @@ export function ShiftRequestDetailModal({
                     )}
                   </div>
                 </div>
+              )}
+
+              {/* Se muestra aunque la FECHA caiga en un rol cerrado (horas registradas
+                  después del cierre); solo se oculta si el rol cerrado es el del
+                  propio mes de liquidación. La BD valida lo mismo (trigger). */}
+              {isOvertime && (isApproved || isPending) && !(settlementMonth && payrollLock) && (
+                <OvertimeSettlementMonth
+                  request={request}
+                  onChanged={(updated) => {
+                    if (onStatusChanged) onStatusChanged(updated)
+                    router.refresh()
+                  }}
+                />
               )}
 
               {isBiometricIncident && request.metadata && (

@@ -8,6 +8,7 @@ import {
   EmployeeSchedule,
   DayOfWeek,
   PayrollOvertimeAdjustment,
+  PayrollDecimalAdjustment,
   QuincenaPayment,
 } from '@/types/employee'
 import { getIncidentCode, getShiftRequestCode, INCIDENT_PREFIX_MAP } from '@/lib/incidents/sequence'
@@ -119,6 +120,11 @@ export interface CalculatePayrollInput {
    */
   overtimeAdjustments?: PayrollOvertimeAdjustment[]
   /**
+   * Ajustes de centavos a décimos/fondos de reserva del borrador (ver
+   * payroll_decimal_adjustments): se suman al valor calculado de cada concepto.
+   */
+  decimalAdjustments?: PayrollDecimalAdjustment[]
+  /**
    * Registros de quincena_payments (ver /payroll/quincena) que cubren el mes
    * del corte — si un empleado tiene biweekly_advance_amount configurado
    * pero NO fue marcado como pagado ahí, no se le descuenta en este Rol (ver
@@ -143,6 +149,7 @@ export function calculatePayroll({
   rawShifts,
   rawIncidents,
   overtimeAdjustments = [],
+  decimalAdjustments = [],
   rawQuincenaPayments = [],
 }: CalculatePayrollInput): PayrollEmployeeCalculation[] {
   const adjustmentsByShiftRequest = new Map(overtimeAdjustments.map((a) => [a.shift_request_id, a]))
@@ -258,7 +265,7 @@ export function calculatePayroll({
     // los devuelve en cero cuando isOwnerManager=true).
     const accumulateDecimals = emp.accumulate_decimals === true
     const isOwnerManager = emp.is_owner_manager === true
-    const decimalsCalc = calculateEcuadorDecimals({
+    const rawDecimalsCalc = calculateEcuadorDecimals({
       baseSalary,
       overtimeAmount,
       bonuses,
@@ -268,6 +275,24 @@ export function calculatePayroll({
       payrollDate: endDate,
       isOwnerManager,
     })
+
+    // Ajuste manual de centavos (solo borrador): se suma al valor calculado
+    // de cada concepto, sin bajar de cero.
+    const decimalDeltas = { decimo_tercero: 0, decimo_cuarto: 0, fondos_reserva: 0 }
+    for (const a of decimalAdjustments) {
+      if (a.employee_id === emp.id) decimalDeltas[a.concept] = Number(a.delta) || 0
+    }
+    const adjustedDecimal = (value: number, delta: number) => (value > 0 ? roundMoney(Math.max(0, value + delta)) : value)
+    const adjDecimoTercero = adjustedDecimal(rawDecimalsCalc.decimoTercero, decimalDeltas.decimo_tercero)
+    const adjDecimoCuarto = adjustedDecimal(rawDecimalsCalc.decimoCuarto, decimalDeltas.decimo_cuarto)
+    const adjFondosReserva = adjustedDecimal(rawDecimalsCalc.fondosReserva, decimalDeltas.fondos_reserva)
+    const decimalsCalc = {
+      ...rawDecimalsCalc,
+      decimoTercero: adjDecimoTercero,
+      decimoCuarto: adjDecimoCuarto,
+      fondosReserva: adjFondosReserva,
+      totalMensualizado: roundMoney(adjDecimoTercero + adjDecimoCuarto + adjFondosReserva),
+    }
 
     // Total Ingresos (Base + Bonos + Horas Extras + Décimos/Fondos Mensualizados)
     const totalIncome = roundMoney(baseSalary + bonuses + overtimeAmount + decimalsCalc.totalMensualizado)
@@ -490,6 +515,7 @@ export function calculatePayroll({
       decimoCuarto: decimalsCalc.decimoCuarto,
       fondosReserva: decimalsCalc.fondosReserva,
       totalDecimalsMonthly: decimalsCalc.totalMensualizado,
+      decimalAdjustments: decimalDeltas,
 
       totalIncome,
 

@@ -4,6 +4,7 @@ import { getCurrentOrganization } from '@/lib/org/server'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { PayrollTableView } from '@/components/payroll/PayrollTableView'
 import { fetchCutDeductions } from '@/lib/payroll/cut-deductions'
+import { fetchCutShifts } from '@/lib/payroll/cut-shifts'
 import { RefreshPayrollButton } from '@/components/payroll/RefreshPayrollButton'
 import { GeneratePayrollButton } from '@/components/payroll/GeneratePayrollButton'
 import { PayrollPayoutMenu } from '@/components/payroll/PayrollPayoutMenu'
@@ -17,6 +18,7 @@ import {
   ShiftRequest,
   Incident,
   PayrollOvertimeAdjustment,
+  PayrollDecimalAdjustment,
   QuincenaPayment,
 } from '@/types/employee'
 import { PayrollEmployeeCalculation } from '@/components/payroll/PayrollDetailModal'
@@ -77,6 +79,7 @@ export default async function PayrollReportDetailPage({ params }: PayrollReportD
       { data: shiftsData },
       { data: incidentsData },
       { data: adjustmentsData },
+      { data: decimalAdjustmentsData },
       { data: quincenaPaymentsData },
     ] = await Promise.all([
       empQuery,
@@ -90,13 +93,7 @@ export default async function PayrollReportDetailPage({ params }: PayrollReportD
         .eq('organization_id', currentOrg.id)
         .eq('is_recurring', true)
         .neq('status', 'anulado'),
-      supabase
-        .from('shift_requests')
-        .select('*')
-        .eq('organization_id', currentOrg.id)
-        .gte('date', report.start_date)
-        .lte('date', report.end_date)
-        .order('created_at', { ascending: true }),
+      fetchCutShifts(supabase, currentOrg.id, report.start_date, report.end_date).then((data) => ({ data })),
       // Vacaciones vive únicamente en shift_requests (Novedades) — ver
       // createVacationRequestAction y el mismo filtro en /incidents/page.tsx
       // y /payroll/page.tsx. Excluye filas históricas de tipo
@@ -113,6 +110,10 @@ export default async function PayrollReportDetailPage({ params }: PayrollReportD
         .order('created_at', { ascending: true }),
       supabase
         .from('payroll_overtime_adjustments')
+        .select('*')
+        .eq('payroll_report_id', report.id),
+      supabase
+        .from('payroll_decimal_adjustments')
         .select('*')
         .eq('payroll_report_id', report.id),
 
@@ -139,6 +140,7 @@ export default async function PayrollReportDetailPage({ params }: PayrollReportD
       rawShifts: (shiftsData || []) as ShiftRequest[],
       rawIncidents: (incidentsData || []) as Incident[],
       overtimeAdjustments: (adjustmentsData || []) as PayrollOvertimeAdjustment[],
+      decimalAdjustments: (decimalAdjustmentsData || []) as PayrollDecimalAdjustment[],
       rawQuincenaPayments: (quincenaPaymentsData || []) as QuincenaPayment[],
     })
   } else {
