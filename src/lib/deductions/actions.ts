@@ -943,8 +943,10 @@ export interface CreateUnworkedDaysDeductionParams {
   employeeId: string
   /** Fecha del (primer) día no laborado. */
   date: string
-  days: number
-  dailyValue: number
+  /** Unidad del descuento: días completos u horas. */
+  unit: 'dias' | 'horas'
+  quantity: number
+  unitValue: number
   reason: string
   additionalInfo?: string
   periodMonth: number
@@ -959,14 +961,15 @@ export async function createUnworkedDaysDeductionAction(
   params: CreateUnworkedDaysDeductionParams
 ): Promise<{ success: boolean; data?: Deduction; error?: string }> {
   try {
-    if (!(params.days > 0) || !(params.dailyValue > 0)) {
-      return { success: false, error: 'Indica los días no laborados y el valor diario.' }
+    if (!(params.quantity > 0) || !(params.unitValue > 0)) {
+      return { success: false, error: 'Indica la cantidad no laborada y su valor.' }
     }
     if (!params.reason?.trim()) {
       return { success: false, error: 'Indica el motivo de los días no laborados.' }
     }
 
-    const amount = roundMoney(params.days * params.dailyValue)
+    const unitWord = params.unit === 'horas' ? 'hora' : 'día'
+    const amount = roundMoney(params.quantity * params.unitValue)
     if (amount <= 0) {
       return { success: false, error: 'El monto a descontar debe ser mayor a cero.' }
     }
@@ -991,7 +994,7 @@ export async function createUnworkedDaysDeductionAction(
         organization_id: params.organizationId,
         employee_id: params.employeeId,
         deduction_type: 'dias_no_laborados',
-        title: `[${code}] Días no laborados (${params.days} ${params.days === 1 ? 'día' : 'días'})`,
+        title: `[${code}] ${params.unit === 'horas' ? 'Horas' : 'Días'} no laborados (${params.quantity} ${params.quantity === 1 ? unitWord : unitWord + 's'})`,
         description: params.additionalInfo?.trim() || null,
         amount,
         is_recurring: false,
@@ -1004,8 +1007,11 @@ export async function createUnworkedDaysDeductionAction(
           sequence_number: sequenceNumber,
           issue_date: getEcuadorTodayIso(),
           registered_by: user.email || user.id,
-          unworked_days: params.days,
-          daily_value: params.dailyValue,
+          unit: params.unit,
+          quantity: params.quantity,
+          unit_value: params.unitValue,
+          // Compatibilidad con registros creados solo por días.
+          ...(params.unit === 'dias' ? { unworked_days: params.quantity, daily_value: params.unitValue } : {}),
           reason: params.reason.trim(),
         },
       })

@@ -313,15 +313,15 @@ export function DeductionDetailModal({
             {deduction.deduction_type === 'dias_no_laborados' && (
               <div className="p-4 rounded-xl border bg-card text-xs space-y-2.5">
                 <div className="flex items-center justify-between border-b pb-2">
-                  <span className="text-muted-foreground text-[11px]">Días no laborados:</span>
+                  <span className="text-muted-foreground text-[11px]">{deduction.metadata?.unit === 'horas' ? 'Horas no laboradas:' : 'Días no laborados:'}</span>
                   <span className="font-mono font-semibold text-foreground">
-                    {deduction.metadata?.unworked_days ?? '—'}
+                    {deduction.metadata?.quantity ?? deduction.metadata?.unworked_days ?? '—'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground text-[11px]">Valor diario:</span>
+                  <span className="text-muted-foreground text-[11px]">{deduction.metadata?.unit === 'horas' ? 'Valor por hora:' : 'Valor diario:'}</span>
                   <span className="font-mono font-semibold text-foreground">
-                    {deduction.metadata?.daily_value != null ? `$${Number(deduction.metadata.daily_value).toFixed(2)}` : '—'}
+                    {(deduction.metadata?.unit_value ?? deduction.metadata?.daily_value) != null ? `$${Number(deduction.metadata?.unit_value ?? deduction.metadata?.daily_value).toFixed(2)}` : '—'}
                   </span>
                 </div>
                 {deduction.metadata?.reason && (

@@ -734,12 +734,26 @@ export function PayrollDetailModal({
                         <span className="font-mono font-medium text-rose-600 dark:text-rose-400">-${(item.iessLoans ?? 0).toFixed(2)}</span>
                       </div>
                     )}
-                    {(item.unworkedDaysDeductions ?? 0) > 0 && (
-                      <div className="flex justify-between items-center">
-                        <span className="text-muted-foreground">Días no laborados</span>
-                        <span className="font-mono font-medium text-rose-600 dark:text-rose-400">-${(item.unworkedDaysDeductions ?? 0).toFixed(2)}</span>
-                      </div>
-                    )}
+                    {(item.unworkedDaysDeductions ?? 0) > 0 && (() => {
+                      // Un renglón por descuento; el título indica si es por horas o días.
+                      const unworked = item.details.deductionItems.filter((d) => d.type === 'dias_no_laborados')
+                      if (unworked.length === 0) {
+                        return (
+                          <div className="flex justify-between items-center">
+                            <span className="text-muted-foreground">Tiempo no laborado</span>
+                            <span className="font-mono font-medium text-rose-600 dark:text-rose-400">-${(item.unworkedDaysDeductions ?? 0).toFixed(2)}</span>
+                          </div>
+                        )
+                      }
+                      return unworked.map((d, i) => (
+                        <div key={`${d.title}-${d.date}-${i}`} className="flex justify-between items-center gap-3">
+                          <span className="text-muted-foreground min-w-0 truncate" title={d.title}>
+                            {d.title.replace(/^\[[A-Z]{3}-\d+\]\s*/, '')}
+                          </span>
+                          <span className="font-mono font-medium text-rose-600 dark:text-rose-400 shrink-0">-${d.amount.toFixed(2)}</span>
+                        </div>
+                      ))
+                    })()}
                     {item.mealDeductions > 0 && (
                       <div className="flex justify-between items-center">
                         <span className="text-muted-foreground">Alimentación</span>

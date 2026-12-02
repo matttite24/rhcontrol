@@ -71,6 +71,7 @@ export function UnworkedDaysDeductionWizardModal({
   const today = getEcuadorTodayIso()
 
   const [date, setDate] = useState<string>(today)
+  const [unit, setUnit] = useState<'dias' | 'horas'>('dias')
   const [days, setDays] = useState<string>('')
   const [dailyValue, setDailyValue] = useState<string>('')
   const [dailyEdited, setDailyEdited] = useState(false)
@@ -96,6 +97,10 @@ export function UnworkedDaysDeductionWizardModal({
 
   const parsedDays = Math.max(0, parseFloat(days) || 0)
   const parsedDaily = Math.max(0, parseFloat(dailyValue) || 0)
+  const isHours = unit === 'horas'
+  const unitLabel = isHours ? 'horas' : 'días'
+  // Valor sugerido: sueldo ÷ 30 por día, o ÷ 240 (30 días × 8 h) por hora.
+  const suggestedUnitValue = baseSalary ? baseSalary / (isHours ? 240 : 30) : null
   const totalAmount = roundMoney(parsedDays * parsedDaily)
 
   // Al elegir empleado, sugerir el valor diario = sueldo base / 30 (editable).
@@ -116,20 +121,24 @@ export function UnworkedDaysDeductionWizardModal({
       if (!isMounted) return
       const salary = data?.amount ? Number(data.amount) : null
       setBaseSalary(salary)
-      if (salary && !dailyEdited) setDailyValue((salary / 30).toFixed(2))
     }
     loadSalary()
     return () => {
       isMounted = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEmp, supabase])
+
+  // Mantener el valor sugerido mientras el usuario no lo haya editado.
+  useEffect(() => {
+    if (suggestedUnitValue && !dailyEdited) setDailyValue(suggestedUnitValue.toFixed(2))
+  }, [suggestedUnitValue, dailyEdited])
 
   function resetState() {
     setStep(1)
     setSelectedEmp(null)
     setSearchEmp('')
     setDate(today)
+    setUnit('dias')
     setDays('')
     setDailyValue('')
     setDailyEdited(false)
@@ -160,8 +169,8 @@ export function UnworkedDaysDeductionWizardModal({
 
   async function handleCreate() {
     if (!selectedEmp) return toast.error('Selecciona un empleado.')
-    if (parsedDays <= 0) return toast.error('Ingresa los días no laborados.')
-    if (parsedDaily <= 0) return toast.error('Ingresa un valor diario válido.')
+    if (parsedDays <= 0) return toast.error(`Ingresa las ${unitLabel} no laboradas.`)
+    if (parsedDaily <= 0) return toast.error(`Ingresa un valor por ${isHours ? 'hora' : 'día'} válido.`)
     if (!reason.trim()) return toast.error('Indica el motivo.')
 
     setSubmitting(true)
@@ -171,8 +180,9 @@ export function UnworkedDaysDeductionWizardModal({
         organizationId: organizationId || selectedEmp.organization_id,
         employeeId: selectedEmp.id,
         date,
-        days: parsedDays,
-        dailyValue: parsedDaily,
+        unit,
+        quantity: parsedDays,
+        unitValue: parsedDaily,
         reason: reason.trim(),
         periodMonth: m,
         periodYear: y,
@@ -182,7 +192,7 @@ export function UnworkedDaysDeductionWizardModal({
       }
       setCreatedDeduction(res.data)
       setStep(3)
-      toast.success('Descuento por días no laborados registrado.')
+      toast.success('Descuento por tiempo no laborado registrado.')
       onSuccess?.()
       router.refresh()
     } catch (err: any) {
@@ -208,10 +218,10 @@ export function UnworkedDaysDeductionWizardModal({
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-base font-bold text-foreground truncate">
-                Descuento por Días No Laborados
+                Descuento por Tiempo No Laborado
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground mt-0.5 truncate">
-                Días × valor diario, no requiere aprobación
+                Días u horas × valor, no requiere aprobación
               </DialogDescription>
             </div>
           </div>
@@ -307,6 +317,30 @@ export function UnworkedDaysDeductionWizardModal({
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-foreground">Descontar por *</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['dias', 'horas'] as const).map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => {
+                        setUnit(u)
+                        setDailyEdited(false)
+                      }}
+                      className={cn(
+                        'p-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all',
+                        unit === u
+                          ? 'bg-violet-500/10 border-violet-500 ring-1 ring-violet-500/30 text-foreground'
+                          : 'bg-card hover:bg-muted/40 border-border/60 text-muted-foreground'
+                      )}
+                    >
+                      {u === 'dias' ? 'Días' : 'Horas'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold text-foreground">Fecha (primer día) *</Label>
@@ -321,11 +355,11 @@ export function UnworkedDaysDeductionWizardModal({
                   </p>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">Días no laborados *</Label>
+                  <Label className="text-xs font-semibold text-foreground">{isHours ? 'Horas no laboradas' : 'Días no laborados'} *</Label>
                   <Input
                     type="number"
-                    step="0.5"
-                    min="0.5"
+                    step={isHours ? '0.25' : '0.5'}
+                    min={isHours ? '0.25' : '0.5'}
                     value={days}
                     onChange={(e) => setDays(e.target.value)}
                     placeholder="0"
@@ -335,7 +369,7 @@ export function UnworkedDaysDeductionWizardModal({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-foreground">Valor diario (USD) *</Label>
+                <Label className="text-xs font-semibold text-foreground">{isHours ? 'Valor por hora (USD)' : 'Valor diario (USD)'} *</Label>
                 <div className="relative">
                   <span className="absolute left-3 top-2.5 text-xs text-muted-foreground font-bold">$</span>
                   <Input
@@ -353,8 +387,8 @@ export function UnworkedDaysDeductionWizardModal({
                 </div>
                 <p className="text-[10px] text-muted-foreground">
                   {baseSalary
-                    ? `Sugerido: sueldo base $${baseSalary.toFixed(2)} ÷ 30 días. Puedes modificarlo.`
-                    : 'No se encontró sueldo base; ingresa el valor diario manualmente.'}
+                    ? `Sugerido: sueldo base $${baseSalary.toFixed(2)} ÷ ${isHours ? '240 horas (30 días × 8 h)' : '30 días'}. Puedes modificarlo.`
+                    : 'No se encontró sueldo base; ingresa el valor manualmente.'}
                 </p>
               </div>
 
@@ -363,7 +397,7 @@ export function UnworkedDaysDeductionWizardModal({
                 <Input
                   value={reason}
                   onChange={(e) => setReason(e.target.value.slice(0, 200))}
-                  placeholder="Ej. Ausencia injustificada del 10 al 11 de noviembre"
+                  placeholder="Ej. Ausencia injustificada / atraso del 10 de noviembre"
                   className="h-9 text-xs"
                   maxLength={200}
                 />
@@ -401,7 +435,7 @@ export function UnworkedDaysDeductionWizardModal({
                   <span className="font-bold text-foreground">{selectedEmp?.full_name}</span>
                 </div>
                 <div className="flex items-center justify-between border-b pb-2">
-                  <span className="text-muted-foreground text-[11px]">Días × valor diario:</span>
+                  <span className="text-muted-foreground text-[11px]">{isHours ? 'Horas × valor por hora:' : 'Días × valor diario:'}</span>
                   <span className="font-mono text-foreground">
                     {parsedDays} × ${parsedDaily.toFixed(2)}
                   </span>
