@@ -310,6 +310,31 @@ export function DeductionDetailModal({
               </div>
             </div>
 
+            {deduction.deduction_type === 'dias_no_laborados' && (
+              <div className="p-4 rounded-xl border bg-card text-xs space-y-2.5">
+                <div className="flex items-center justify-between border-b pb-2">
+                  <span className="text-muted-foreground text-[11px]">Días no laborados:</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    {deduction.metadata?.unworked_days ?? '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground text-[11px]">Valor diario:</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    {deduction.metadata?.daily_value != null ? `$${Number(deduction.metadata.daily_value).toFixed(2)}` : '—'}
+                  </span>
+                </div>
+                {deduction.metadata?.reason && (
+                  <div className="pt-1.5 space-y-1">
+                    <span className="text-[11px] text-muted-foreground block">Motivo:</span>
+                    <p className="text-xs text-foreground leading-relaxed italic">
+                      &ldquo;{deduction.metadata.reason}&rdquo;
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {isDisciplinaryFine && (
               <div className="p-4 rounded-xl border bg-card text-xs space-y-2.5">
                 <div className="flex items-center justify-between border-b pb-2">

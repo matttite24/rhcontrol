@@ -26,13 +26,16 @@ const loadInventoryWizard = () => import('./InventoryDeductionWizardModal').then
 const loadMealHousingWizard = () => import('./MealHousingDeductionWizardModal').then((m) => m.MealHousingDeductionWizardModal)
 const loadQuirografarioWizard = () => import('./QuirografarioDeductionWizardModal').then((m) => m.QuirografarioDeductionWizardModal)
 
+const loadUnworkedDaysWizard = () => import('./UnworkedDaysDeductionWizardModal').then((m) => m.UnworkedDaysDeductionWizardModal)
+
 const CashShortageWizardModal = dynamic(loadCashShortageWizard, { loading: () => wizardLoading })
 const DisciplinaryFineWizardModal = dynamic(loadDisciplinaryFineWizard, { loading: () => wizardLoading })
 const InventoryDeductionWizardModal = dynamic(loadInventoryWizard, { loading: () => wizardLoading })
 const MealHousingDeductionWizardModal = dynamic(loadMealHousingWizard, { loading: () => wizardLoading })
 const QuirografarioDeductionWizardModal = dynamic(loadQuirografarioWizard, { loading: () => wizardLoading })
+const UnworkedDaysDeductionWizardModal = dynamic(loadUnworkedDaysWizard, { loading: () => wizardLoading })
 
-type ActiveView = 'select' | 'faltante_caja' | 'multa' | 'inventario' | 'alimentacion' | 'quirografario'
+type ActiveView = 'select' | 'faltante_caja' | 'multa' | 'inventario' | 'alimentacion' | 'quirografario' | 'dias_no_laborados'
 
 interface NewDeductionButtonProps {
   organizationId?: string
@@ -67,6 +70,7 @@ export function NewDeductionButton({
       loadInventoryWizard()
       loadMealHousingWizard()
       loadQuirografarioWizard()
+      loadUnworkedDaysWizard()
     }
   }, [dialogOpen])
 
@@ -82,7 +86,8 @@ export function NewDeductionButton({
       option.type === 'multa' ||
       option.type === 'inventario' ||
       option.type === 'alimentacion' ||
-      option.type === 'quirografario'
+      option.type === 'quirografario' ||
+      option.type === 'dias_no_laborados'
     ) {
       requestCloseRef.current = null
       setActiveView(option.type)
@@ -198,6 +203,17 @@ export function NewDeductionButton({
 
           {activeView === 'quirografario' && (
             <QuirografarioDeductionWizardModal
+              organizationId={organizationId || employees[0]?.organization_id || ''}
+              organizationName={organizationName}
+              employees={employees}
+              onOpenChange={handleWizardOpenChange}
+              onSuccess={() => router.refresh()}
+              onRegisterRequestClose={(fn) => { requestCloseRef.current = fn }}
+            />
+          )}
+
+          {activeView === 'dias_no_laborados' && (
+            <UnworkedDaysDeductionWizardModal
               organizationId={organizationId || employees[0]?.organization_id || ''}
               organizationName={organizationName}
               employees={employees}

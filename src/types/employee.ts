@@ -402,6 +402,7 @@ export type DeductionType =
   | 'prestamo'
   | 'alimentacion'
   | 'quirografario'
+  | 'dias_no_laborados'
   | 'otro'
 
 export type DeductionStatus = 'pendiente' | 'aplicado' | 'anulado'

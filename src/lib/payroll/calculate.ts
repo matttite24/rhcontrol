@@ -328,6 +328,9 @@ export function calculatePayroll({
     const iessLoans = empDeductions
       .filter((d) => d.deduction_type === 'quirografario')
       .reduce((sum, d) => sum + Number(d.amount || 0), 0)
+    const unworkedDaysDeductions = empDeductions
+      .filter((d) => d.deduction_type === 'dias_no_laborados')
+      .reduce((sum, d) => sum + Number(d.amount || 0), 0)
     const otherDeductions = empDeductions
       .filter((d) => d.deduction_type === 'otro')
       .reduce((sum, d) => sum + Number(d.amount || 0), 0)
@@ -529,6 +532,7 @@ export function calculatePayroll({
       loans,
       mealDeductions,
       iessLoans,
+      unworkedDaysDeductions,
       otherDeductions,
       biweeklyAdvanceDeducted,
       totalDeductions,

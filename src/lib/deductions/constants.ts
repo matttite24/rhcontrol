@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Utensils,
   Landmark,
+  CalendarX,
 } from 'lucide-react'
 import React from 'react'
 
@@ -57,5 +58,13 @@ export const DEDUCTION_TYPE_OPTIONS: DeductionTypeOption[] = [
     icon: Landmark,
     badgeColor: 'text-sky-600 dark:text-sky-400',
     iconBg: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20',
+  },
+  {
+    type: 'dias_no_laborados',
+    title: 'Días no laborados',
+    description: 'Descuento del valor de los días que el empleado no trabajó (faltas, ausencias sin permiso o sin derecho a remuneración).',
+    icon: CalendarX,
+    badgeColor: 'text-violet-600 dark:text-violet-400',
+    iconBg: 'bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20',
   },
 ]

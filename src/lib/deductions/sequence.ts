@@ -11,6 +11,7 @@ export const DEDUCTION_PREFIX_MAP: Record<DeductionType | string, string> = {
   prestamo: 'ANT',
   alimentacion: 'ALI',
   quirografario: 'QUI',
+  dias_no_laborados: 'DNL',
   otro: 'DED',
 }
 

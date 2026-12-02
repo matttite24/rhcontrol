@@ -937,3 +937,107 @@ export async function createQuirografarioDeductionAction(
     return { success: false, error: err?.message || 'Error inesperado al registrar el crédito quirografario.' }
   }
 }
+
+export interface CreateUnworkedDaysDeductionParams {
+  organizationId: string
+  employeeId: string
+  /** Fecha del (primer) día no laborado. */
+  date: string
+  days: number
+  dailyValue: number
+  reason: string
+  additionalInfo?: string
+  periodMonth: number
+  periodYear: number
+}
+
+/**
+ * Crea un descuento por Días no laborados: días × valor diario. No requiere
+ * aprobación; queda "aplicado" y se descuenta en el rol del período indicado.
+ */
+export async function createUnworkedDaysDeductionAction(
+  params: CreateUnworkedDaysDeductionParams
+): Promise<{ success: boolean; data?: Deduction; error?: string }> {
+  try {
+    if (!(params.days > 0) || !(params.dailyValue > 0)) {
+      return { success: false, error: 'Indica los días no laborados y el valor diario.' }
+    }
+    if (!params.reason?.trim()) {
+      return { success: false, error: 'Indica el motivo de los días no laborados.' }
+    }
+
+    const amount = roundMoney(params.days * params.dailyValue)
+    if (amount <= 0) {
+      return { success: false, error: 'El monto a descontar debe ser mayor a cero.' }
+    }
+
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) {
+      return { success: false, error: 'No autenticado. Inicia sesión nuevamente.' }
+    }
+
+    const { code, sequenceNumber } = await getNextDeductionSequenceCode(
+      supabase,
+      params.organizationId,
+      'dias_no_laborados'
+    )
+
+    const { data, error } = await supabase
+      .from('deductions')
+      .insert({
+        organization_id: params.organizationId,
+        employee_id: params.employeeId,
+        deduction_type: 'dias_no_laborados',
+        title: `[${code}] Días no laborados (${params.days} ${params.days === 1 ? 'día' : 'días'})`,
+        description: params.additionalInfo?.trim() || null,
+        amount,
+        is_recurring: false,
+        status: 'aplicado',
+        period_month: params.periodMonth,
+        period_year: params.periodYear,
+        date: params.date,
+        metadata: {
+          document_code: code,
+          sequence_number: sequenceNumber,
+          issue_date: getEcuadorTodayIso(),
+          registered_by: user.email || user.id,
+          unworked_days: params.days,
+          daily_value: params.dailyValue,
+          reason: params.reason.trim(),
+        },
+      })
+      .select(
+        `
+        *,
+        employee:employees (
+          id,
+          full_name,
+          national_id,
+          department,
+          position,
+          avatar_url
+        )
+      `
+      )
+      .single()
+
+    if (error) {
+      console.error('Error creando descuento por días no laborados:', error)
+      return { success: false, error: error.message }
+    }
+
+    revalidatePath('/deductions')
+    revalidatePath(`/employees/${params.employeeId}`)
+
+    return { success: true, data: data as Deduction }
+  } catch (err: any) {
+    console.error('Catch en createUnworkedDaysDeductionAction:', err)
+    return {
+      success: false,
+      error: err?.message || 'Error inesperado al registrar los días no laborados.',
+    }
+  }
+}
