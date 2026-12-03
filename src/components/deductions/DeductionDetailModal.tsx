@@ -324,6 +324,12 @@ export function DeductionDetailModal({
                     {(deduction.metadata?.unit_value ?? deduction.metadata?.daily_value) != null ? `$${Number(deduction.metadata?.unit_value ?? deduction.metadata?.daily_value).toFixed(2)}` : '—'}
                   </span>
                 </div>
+                {deduction.metadata?.manual_amount && (
+                  <div className="flex items-center justify-between border-t pt-2">
+                    <span className="text-muted-foreground text-[11px]">Valor manual (calculado ${Number(deduction.metadata.calculated_amount ?? 0).toFixed(2)}):</span>
+                    <span className="font-mono font-semibold text-foreground">${Number(deduction.amount).toFixed(2)}</span>
+                  </div>
+                )}
                 {deduction.metadata?.reason && (
                   <div className="pt-1.5 space-y-1">
                     <span className="text-[11px] text-muted-foreground block">Motivo:</span>

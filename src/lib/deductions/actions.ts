@@ -947,6 +947,8 @@ export interface CreateUnworkedDaysDeductionParams {
   unit: 'dias' | 'horas'
   quantity: number
   unitValue: number
+  /** Total fijado a mano (reemplaza cantidad × valor) para cuadrar con contabilidad. */
+  manualAmount?: number
   reason: string
   additionalInfo?: string
   periodMonth: number
@@ -969,7 +971,10 @@ export async function createUnworkedDaysDeductionAction(
     }
 
     const unitWord = params.unit === 'horas' ? 'hora' : 'día'
-    const amount = roundMoney(params.quantity * params.unitValue)
+    const calculatedAmount = roundMoney(params.quantity * params.unitValue)
+    // El valor manual (cuadre con el sistema contable) reemplaza al calculado.
+    const isManual = params.manualAmount != null
+    const amount = isManual ? roundMoney(params.manualAmount as number) : calculatedAmount
     if (amount <= 0) {
       return { success: false, error: 'El monto a descontar debe ser mayor a cero.' }
     }
@@ -1010,6 +1015,8 @@ export async function createUnworkedDaysDeductionAction(
           unit: params.unit,
           quantity: params.quantity,
           unit_value: params.unitValue,
+          calculated_amount: calculatedAmount,
+          manual_amount: isManual,
           // Compatibilidad con registros creados solo por días.
           ...(params.unit === 'dias' ? { unworked_days: params.quantity, daily_value: params.unitValue } : {}),
           reason: params.reason.trim(),

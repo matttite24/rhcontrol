@@ -101,7 +101,11 @@ export function UnworkedDaysDeductionWizardModal({
   const unitLabel = isHours ? 'horas' : 'días'
   // Valor sugerido: sueldo ÷ 30 por día, o ÷ 240 (30 días × 8 h) por hora.
   const suggestedUnitValue = baseSalary ? baseSalary / (isHours ? 240 : 30) : null
-  const totalAmount = roundMoney(parsedDays * parsedDaily)
+  const calculatedAmount = roundMoney(parsedDays * parsedDaily)
+  // Valor manual: reemplaza el cálculo para cuadrar con el sistema contable.
+  const [manualTotal, setManualTotal] = useState<string>('')
+  const parsedManual = manualTotal.trim() === '' ? null : Math.max(0, parseFloat(manualTotal) || 0)
+  const totalAmount = parsedManual !== null ? roundMoney(parsedManual) : calculatedAmount
 
   // Al elegir empleado, sugerir el valor diario = sueldo base / 30 (editable).
   useEffect(() => {
@@ -144,6 +148,7 @@ export function UnworkedDaysDeductionWizardModal({
     setDailyEdited(false)
     setBaseSalary(null)
     setReason('')
+    setManualTotal('')
     setCreatedDeduction(null)
   }
 
@@ -183,6 +188,7 @@ export function UnworkedDaysDeductionWizardModal({
         unit,
         quantity: parsedDays,
         unitValue: parsedDaily,
+        manualAmount: parsedManual !== null ? totalAmount : undefined,
         reason: reason.trim(),
         periodMonth: m,
         periodYear: y,
@@ -403,8 +409,31 @@ export function UnworkedDaysDeductionWizardModal({
                 />
               </div>
 
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-foreground">
+                  Valor manual del descuento (USD) <span className="font-normal text-muted-foreground">— opcional</span>
+                </Label>
+                <div className="relative">
+                  <span className="absolute left-3 top-2.5 text-xs text-muted-foreground font-bold">$</span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={manualTotal}
+                    onChange={(e) => setManualTotal(e.target.value)}
+                    placeholder={calculatedAmount > 0 ? calculatedAmount.toFixed(2) : '0.00'}
+                    className="pl-7 h-9 text-xs font-mono font-bold"
+                  />
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  Si lo ingresas, este valor reemplaza al calculado (cantidad × valor) para cuadrar con tu sistema contable.
+                </p>
+              </div>
+
               <div className="p-3.5 rounded-xl border border-violet-500/30 bg-violet-500/10 text-xs flex items-center justify-between">
-                <span className="text-muted-foreground">Total a descontar</span>
+                <span className="text-muted-foreground">
+                  {parsedManual !== null ? 'Total a descontar (manual)' : 'Total a descontar'}
+                </span>
                 <span className="font-mono font-bold text-sm text-violet-700 dark:text-violet-300">
                   -${totalAmount.toFixed(2)} USD
                 </span>
