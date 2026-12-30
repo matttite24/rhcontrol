@@ -7,8 +7,9 @@ import { SettingsManager } from '@/components/settings/SettingsManager'
 import { PayrollParametersSettings } from '@/components/settings/PayrollParametersSettings'
 import { HolidaysSettings } from '@/components/settings/HolidaysSettings'
 import { OrgMembersSettings } from '@/components/settings/OrgMembersSettings'
+import { OvertimeQrSettings } from '@/components/settings/OvertimeQrSettings'
 import { Button } from '@/components/ui/button'
-import { Building2, Layers, Coins, Check, CalendarHeart, Users } from 'lucide-react'
+import { Building2, Layers, Coins, Check, CalendarHeart, Users, QrCode } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface SettingsTabsViewProps {
@@ -18,7 +19,7 @@ interface SettingsTabsViewProps {
   holidays: Holiday[]
 }
 
-type SettingsTab = 'profile' | 'structure' | 'payroll' | 'holidays' | 'members'
+type SettingsTab = 'profile' | 'structure' | 'payroll' | 'holidays' | 'members' | 'qr'
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Building2 }[] = [
   { id: 'profile', label: 'Perfil', icon: Building2 },
@@ -26,6 +27,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Building2 }[] = [
   { id: 'payroll', label: 'Parámetros de Nómina', icon: Coins },
   { id: 'holidays', label: 'Feriados', icon: CalendarHeart },
   { id: 'members', label: 'Miembros e Invitaciones', icon: Users },
+  { id: 'qr', label: 'QR Horas Extras', icon: QrCode },
 ]
 
 export function SettingsTabsView({
@@ -91,6 +93,8 @@ export function SettingsTabsView({
           <PayrollParametersSettings currentOrgId={organization.id} />
         ) : activeTab === 'holidays' ? (
           <HolidaysSettings currentOrgId={organization.id} holidays={holidays} />
+        ) : activeTab === 'qr' ? (
+          <OvertimeQrSettings organization={organization} />
         ) : (
           <OrgMembersSettings organization={organization} />
         )}

@@ -190,6 +190,11 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
             <Badge variant="outline" className={cn("text-xs h-5 px-1.5 font-medium border capitalize", statusInfo.badgeClass)}>
               {statusInfo.label}
             </Badge>
+            {req.metadata?.source === 'qr' && (
+              <Badge variant="outline" className="text-xs h-5 px-1.5 font-medium" title="Enviada por el empleado desde el código QR">
+                QR
+              </Badge>
+            )}
           </div>
           {pendingRecovery && (
             <Badge

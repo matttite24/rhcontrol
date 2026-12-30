@@ -3,6 +3,11 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { timed } from '@/lib/utils/timing'
 
 export async function updateSession(request: NextRequest) {
+  // Formulario público del QR de horas extras: no requiere sesión ni organización.
+  if (request.nextUrl.pathname.startsWith('/solicitud/')) {
+    return NextResponse.next({ request })
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   })
