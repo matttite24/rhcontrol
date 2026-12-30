@@ -1,7 +1,7 @@
 'use server'
 
 /**
- * Acción PÚBLICA (sin sesión) del formulario de horas extras por QR. Cualquiera
+ * Acciones PÚBLICAS (sin sesión) del formulario del QR: horas extras y permisos. Cualquiera
  * con el enlace puede invocarla, así que todo se valida aquí: el navegador solo
  * envía token, cédula, horas y motivo. La organización, el empleado, la fecha
  * y el recargo los decide el servidor, y la solicitud siempre nace 'pendiente'.
@@ -13,8 +13,12 @@ import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getNextShiftRequestSequenceCode } from '@/lib/incidents/sequence'
 import { hoursBetween, intervalsOverlap, normalizeMinuteRange } from '@/lib/shifts/time'
-import { getEcuadorTodayIso } from '@/lib/utils/ecuador-time'
-import { QR_MAX_HOURS_PER_REQUEST, QR_MAX_PENDING_PER_EMPLOYEE } from './constants'
+import { getEcuadorDateIso, getEcuadorNow, getEcuadorTodayIso } from '@/lib/utils/ecuador-time'
+import {
+  QR_LEAVE_MAX_DAYS_AHEAD,
+  QR_MAX_HOURS_PER_REQUEST,
+  QR_MAX_PENDING_PER_EMPLOYEE,
+} from './constants'
 
 const ATTEMPT_WINDOW_MINUTES = 15
 const MAX_FAILED_ATTEMPTS = 10
@@ -264,5 +268,214 @@ export async function submitPublicOvertimeAction(input: PublicOvertimeInput): Pr
   } catch (err) {
     console.error('[qr] Error registrando horas extras:', err)
     return fail('No se pudo enviar la solicitud. Inténtalo de nuevo.')
+  }
+}
+
+export interface PublicLeaveInput {
+  token: string
+  nationalId: string
+  date: string
+  reason: string
+  authorizedBy: string
+}
+
+export type PublicLeaveResult = { success: true; code: string } | { success: false; error: string }
+
+const addDays = (iso: string, days: number) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+/**
+ * Registra un permiso SIN duración definitiva ni forma de compensación: el
+ * empleado solo indica el día y describe el resto en el motivo; RRHH completa
+ * ambas cosas antes de aprobar (ver registerQrLeaveAction). Queda como 1 día
+ * provisional, que no tiene efecto mientras falte `recovery_method`.
+ */
+export async function submitPublicLeaveAction(input: PublicLeaveInput): Promise<PublicLeaveResult> {
+  const reject = (error: string): PublicLeaveResult => ({ success: false, error })
+  try {
+    const token = String(input?.token ?? '')
+    const nationalId = onlyAlnum(String(input?.nationalId ?? '')).slice(0, 20)
+    const date = String(input?.date ?? '')
+    const reason = String(input?.reason ?? '').trim()
+    const authorizedBy = String(input?.authorizedBy ?? '').trim().replace(/\s+/g, ' ')
+
+    if (nationalId.length < 5) return reject('Ingresa tu número de cédula.')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return reject('Elige la fecha del permiso.')
+    if (date < getEcuadorTodayIso()) return reject('No se admiten fechas pasadas. Habla con RRHH.')
+    if (date > getEcuadorDateIso(QR_LEAVE_MAX_DAYS_AHEAD)) {
+      return reject(`Solo puedes pedir permisos hasta ${QR_LEAVE_MAX_DAYS_AHEAD} días adelante.`)
+    }
+
+    if (reason.length < 10 || reason.length > 500) return reject('Describe el motivo (10 a 500 caracteres).')
+    if (authorizedBy.length < 3 || authorizedBy.length > 80) {
+      return reject('Escribe el nombre del jefe que autorizó (3 a 80 caracteres).')
+    }
+
+    const identified = await identify(token, nationalId)
+    if ('error' in identified) return reject(identified.error)
+    const { db, organizationId, employeeId, logAttempt } = identified
+
+    const { data: closed } = await db.rpc('closed_payroll_for', {
+      p_org: organizationId,
+      p_employee: employeeId,
+      p_date: date,
+    })
+    if (closed?.length) return reject('El rol de pagos de esa fecha ya está cerrado. Habla con RRHH.')
+
+    // ---- Cruces con otros permisos o vacaciones, y tope de pendientes ----
+    const { data: rows, error: rowsError } = await db
+      .from('shift_requests')
+      .select('request_type, status, date, start_time, end_time, metadata')
+      .eq('organization_id', organizationId)
+      .eq('employee_id', employeeId)
+      .in('status', ['pendiente', 'aprobado'])
+      .gte('date', getEcuadorDateIso(-90))
+    if (rowsError) throw rowsError
+
+    const isType = (r: { request_type: string; metadata: Record<string, unknown> | null }, type: string) =>
+      r.request_type === type || r.metadata?.sub_type === type
+    const absences = (rows ?? []).filter((r) => isType(r, 'permiso_laboral') || isType(r, 'solicitud_vacaciones'))
+    if (absences.filter((r) => r.status === 'pendiente').length >= QR_MAX_PENDING_PER_EMPLOYEE) {
+      return reject('Ya tienes varias solicitudes esperando revisión. Habla con RRHH.')
+    }
+
+    // Un permiso por horas del mismo día no impide pedir otro.
+    const taken = absences.some((r) => {
+      if (r.metadata?.leave_unit === 'horas') return false
+      const from = String(r.metadata?.start_date || r.date)
+      const returns = String(r.metadata?.end_date || '')
+      return date >= from && date < (returns > from ? returns : addDays(from, 1))
+    })
+    if (taken) return reject('Ya tienes un permiso o vacaciones en esa fecha.')
+
+    // ---- Registro ----
+    const { code, sequenceNumber } = await getNextShiftRequestSequenceCode(db, organizationId, 'permiso_laboral')
+    const row = {
+      organization_id: organizationId,
+      employee_id: employeeId,
+      request_type: 'permiso_laboral',
+      title: `[${code}] Permiso Laboral (${date})`,
+      reason: `${reason}\nAutorizado por: ${authorizedBy}`,
+      date,
+      start_time: '08:00',
+      end_time: '17:00',
+      hours: 8,
+      status: 'pendiente',
+      metadata: {
+        leave_unit: 'dias',
+        requested_days: 1,
+        start_date: date,
+        end_date: addDays(date, 1),
+        date,
+        document_code: code,
+        sequence_number: sequenceNumber,
+        authorized_by: authorizedBy,
+        requested_at: new Date().toISOString(),
+        source: 'qr',
+      },
+    }
+    let { error: insertError } = await db.from('shift_requests').insert(row)
+    // Igual que el asistente de RRHH: si el check de la BD no admite el tipo, va como 'otro'.
+    if (insertError?.code === '23514') {
+      ;({ error: insertError } = await db
+        .from('shift_requests')
+        .insert({ ...row, request_type: 'otro', metadata: { ...row.metadata, sub_type: 'permiso_laboral' } }))
+    }
+    if (insertError) throw insertError
+
+    await logAttempt(true)
+    revalidatePath('/shifts/requests')
+    revalidatePath('/shifts/calendar')
+    return { success: true, code }
+  } catch (err) {
+    console.error('[qr] Error registrando permiso:', err)
+    return reject('No se pudo enviar la solicitud. Inténtalo de nuevo.')
+  }
+}
+
+const PUNCH_MIN_GAP_MINUTES = 5
+const PUNCH_MAX_PER_DAY = 6
+
+/**
+ * Marcación manual cuando el biométrico no funcionó. La fecha y la hora las
+ * pone el servidor (Ecuador). Entra 'pendiente' para que RRHH la revise (las que
+ * registra RRHH nacen aprobadas).
+ */
+export async function submitPublicPunchAction(input: {
+  token: string
+  nationalId: string
+  note?: string
+}): Promise<{ success: true; code: string; time: string } | { success: false; error: string }> {
+  const reject = (error: string) => ({ success: false as const, error })
+  try {
+    const nationalId = onlyAlnum(String(input?.nationalId ?? '')).slice(0, 20)
+    if (nationalId.length < 5) return reject('Ingresa tu número de cédula.')
+    const note = String(input?.note ?? '').trim().slice(0, 300)
+
+    const identified = await identify(String(input?.token ?? ''), nationalId)
+    if ('error' in identified) return reject(identified.error)
+    const { db, organizationId, employeeId, logAttempt } = identified
+
+    const now = getEcuadorNow()
+    const date = getEcuadorTodayIso()
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+
+    const { data: rows, error: rowsError } = await db
+      .from('shift_requests')
+      .select('request_type, start_time, metadata')
+      .eq('organization_id', organizationId)
+      .eq('employee_id', employeeId)
+      .eq('date', date)
+      .neq('status', 'rechazado')
+    if (rowsError) throw rowsError
+    const punches = (rows ?? []).filter(
+      (r) => r.metadata?.source === 'qr' && (r.request_type === 'incidencia_marcacion' || r.metadata?.sub_type === 'incidencia_marcacion')
+    )
+    if (punches.length >= PUNCH_MAX_PER_DAY) return reject('Ya tienes varias marcaciones hoy. Habla con RRHH.')
+    const minutes = normalizeMinuteRange(time, time).start
+    const repeated = punches.some(
+      (r) => r.start_time && Math.abs(minutes - normalizeMinuteRange(r.start_time, r.start_time).start) < PUNCH_MIN_GAP_MINUTES
+    )
+    if (repeated) return reject('Ya registraste una marcación hace un momento.')
+
+    const { code, sequenceNumber } = await getNextShiftRequestSequenceCode(db, organizationId, 'incidencia_marcacion')
+    const reason = `Hora marcada: ${time}${note ? `\n${note}` : ''}`
+    const row = {
+      organization_id: organizationId,
+      employee_id: employeeId,
+      request_type: 'incidencia_marcacion',
+      title: `[${code}] Marcación manual (${time})`,
+      reason,
+      date,
+      start_time: time,
+      end_time: null,
+      hours: null,
+      status: 'pendiente',
+      metadata: {
+        employee_id: employeeId,
+        incident_type: 'sin_marcacion',
+        reason,
+        document_code: code,
+        sequence_number: sequenceNumber,
+        requested_at: new Date().toISOString(),
+        source: 'qr',
+      },
+    }
+    let { error: insertError } = await db.from('shift_requests').insert(row)
+    if (insertError?.code === '23514') {
+      ;({ error: insertError } = await db
+        .from('shift_requests')
+        .insert({ ...row, request_type: 'otro', metadata: { ...row.metadata, sub_type: 'incidencia_marcacion' } }))
+    }
+    if (insertError) throw insertError
+
+    await logAttempt(true)
+    revalidatePath('/shifts/requests')
+    return { success: true, code, time }
+  } catch (err) {
+    console.error('[qr] Error registrando marcación:', err)
+    return reject('No se pudo enviar la marcación. Inténtalo de nuevo.')
   }
 }

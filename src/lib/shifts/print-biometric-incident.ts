@@ -30,6 +30,9 @@ const INCIDENT_TYPE_LABELS: Record<BiometricIncidentType, string> = {
   marcacion_fuera_de_tiempo: 'Marcación Fuera de Tiempo',
 }
 
+/** El motivo puede venir del formulario público del QR: nunca se inserta como HTML. */
+const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
 export function printBiometricIncidentDocument(data: PrintBiometricIncidentData) {
   const { orgLegalName } = resolveOrgHeaderFields(data.organization, data.organizationName)
   const accentHex =
@@ -57,7 +60,7 @@ export function printBiometricIncidentDocument(data: PrintBiometricIncidentData)
       </tr>
       <tr>
         <td class="key">Motivo o Justificación</td>
-        <td>${data.reason || 'Sin justificación especificada.'}</td>
+        <td style="white-space:pre-line">${escapeHtml(data.reason || 'Sin justificación especificada.')}</td>
       </tr>
     </table>
 

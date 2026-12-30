@@ -287,7 +287,8 @@ export interface LeaveIncidentMetadata {
   start_time?: string
   end_time?: string
   requested_hours?: number
-  recovery_method: LeaveRecoveryMethod
+  /** Ausente en permisos recibidos por QR hasta que RRHH la define. */
+  recovery_method?: LeaveRecoveryMethod
   recovery_schedules?: LeaveRecoverySchedule[]
   replacement_employee_id?: string
   replacement_employee_name?: string

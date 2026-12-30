@@ -27,7 +27,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Building2 }[] = [
   { id: 'payroll', label: 'Parámetros de Nómina', icon: Coins },
   { id: 'holidays', label: 'Feriados', icon: CalendarHeart },
   { id: 'members', label: 'Miembros e Invitaciones', icon: Users },
-  { id: 'qr', label: 'QR Horas Extras', icon: QrCode },
+  { id: 'qr', label: 'QR Solicitudes', icon: QrCode },
 ]
 
 export function SettingsTabsView({

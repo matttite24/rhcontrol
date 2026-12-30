@@ -1,10 +1,10 @@
 import type { Metadata } from 'next'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getEcuadorTodayIso } from '@/lib/utils/ecuador-time'
-import { PublicOvertimeForm } from '@/components/qr/PublicOvertimeForm'
+import { PublicRequestForm } from '@/components/qr/PublicRequestForm'
 
 export const metadata: Metadata = {
-  title: 'Registro de trabajo suplementario',
+  title: 'Solicitudes a Recursos Humanos',
   robots: { index: false, follow: false },
 }
 
@@ -29,8 +29,8 @@ export default async function PublicOvertimePage({ params }: { params: Promise<{
         {link?.enabled && organization ? (
           <>
             <p className="text-sm text-muted-foreground">{organization.name}</p>
-            <h1 className="text-xl font-bold mb-5">Registro de trabajo suplementario</h1>
-            <PublicOvertimeForm token={token} today={getEcuadorTodayIso()} />
+            <h1 className="text-xl font-bold mb-5">Solicitudes a Recursos Humanos</h1>
+            <PublicRequestForm token={token} today={getEcuadorTodayIso()} />
           </>
         ) : (
           <>

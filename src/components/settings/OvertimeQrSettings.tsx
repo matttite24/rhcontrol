@@ -82,9 +82,9 @@ export function OvertimeQrSettings({ organization }: { organization: Organizatio
       toast.error('Permite las ventanas emergentes para imprimir.')
       return
     }
-    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>QR de horas extras</title>
+    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>QR de solicitudes</title>
 <style>body{font-family:system-ui,sans-serif;text-align:center;padding:40px}img{width:420px;max-width:100%}h1{font-size:32px;margin:8px 0}p{font-size:18px;color:#444}</style></head>
-<body><p>${escapeHtml(organization.name)}</p><h1>Registra tus horas extras</h1>
+<body><p>${escapeHtml(organization.name)}</p><h1>Horas extras y permisos</h1>
 <img src="${image}" alt="Código QR" onload="window.print()">
 <p>Escanea con la cámara de tu celular e ingresa tu cédula.<br>Recursos Humanos revisará tu solicitud.</p></body></html>`)
     win.document.close()
@@ -93,10 +93,10 @@ export function OvertimeQrSettings({ organization }: { organization: Organizatio
   return (
     <Card className="max-w-xl">
       <CardHeader>
-        <CardTitle>QR de horas extras</CardTitle>
+        <CardTitle>QR de solicitudes</CardTitle>
         <CardDescription>
-          Los empleados escanean el código, ingresan su cédula y envían la solicitud. Llega a Novedades como pendiente
-          para que la apruebes o rechaces.
+          Los empleados escanean el código, ingresan su cédula y registran horas extras o piden un permiso. Llega a
+          Novedades como pendiente para que la apruebes o rechaces.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -120,7 +120,7 @@ export function OvertimeQrSettings({ organization }: { organization: Organizatio
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={image}
-                alt={`Código QR de horas extras de ${organization.name}`}
+                alt={`Código QR de solicitudes de ${organization.name}`}
                 className={`w-60 h-60 rounded-lg border bg-white ${link.enabled ? '' : 'opacity-30'}`}
               />
             )}
@@ -136,7 +136,7 @@ export function OvertimeQrSettings({ organization }: { organization: Organizatio
                 Copiar enlace
               </Button>
               {image && (
-                <a href={image} download="qr-horas-extras.png" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+                <a href={image} download="qr-solicitudes.png" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                   <Download className="h-4 w-4 mr-1.5" />
                   Descargar PNG
                 </a>

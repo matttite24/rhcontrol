@@ -37,6 +37,9 @@ export interface PrintLeavePermissionData {
   accentHex?: string
 }
 
+/** El motivo puede venir del formulario público del QR: nunca se inserta como HTML. */
+const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
 export function printLeavePermissionDocument(data: PrintLeavePermissionData) {
   const { orgLegalName } = resolveOrgHeaderFields(data.organization, data.organizationName)
   const accentHex =
@@ -57,7 +60,7 @@ export function printLeavePermissionDocument(data: PrintLeavePermissionData) {
     recoveryLabel = 'Falta Autorizada sin Descuento'
     recoveryNote = 'La ausencia queda autorizada sin generar deducción salarial ni afectar el saldo de vacaciones.'
   } else if (data.recoveryMethod === 'reemplazo_personal') {
-    recoveryLabel = `Reemplazo por: ${data.replacementEmployeeName || 'Compañero asignado'}`
+    recoveryLabel = `Reemplazo por: ${escapeHtml(data.replacementEmployeeName || 'Compañero asignado')}`
     recoveryNote = 'El compañero indicado cubrirá las funciones durante la ausencia.'
   } else if (data.recoveryMethod === 'recuperacion_dias') {
     recoveryLabel = 'Reposición de Horas acordadas'
@@ -162,7 +165,7 @@ export function printLeavePermissionDocument(data: PrintLeavePermissionData) {
       ${periodRow}
       <tr>
         <td class="key">Motivo o Justificación</td>
-        <td>${data.reason || 'Permiso laboral convenido.'}</td>
+        <td style="white-space:pre-line">${escapeHtml(data.reason || 'Permiso laboral convenido.')}</td>
       </tr>
     </table>
 

@@ -52,6 +52,7 @@ import { SHIFT_REQUEST_STATUS_MAP } from '@/lib/shifts/constants'
 import { getShiftRequestCode } from '@/lib/incidents/sequence'
 import { getInitials, formatLongDate } from '@/lib/shifts/format'
 import { cn } from '@/lib/utils'
+import { LeaveCompensationPanel } from '@/components/shifts/LeaveCompensationPanel'
 import { useClosedPayrollLock } from '@/hooks/use-closed-payroll-lock'
 import { OvertimeSettlementMonth } from '@/components/shifts/OvertimeSettlementMonth'
 import { ClosedPayrollLockNotice } from '@/components/shared/ClosedPayrollLockNotice'
@@ -89,12 +90,16 @@ interface ShiftRequestDetailModalProps {
 
 
 export function ShiftRequestDetailModal({
-  request,
+  request: requestProp,
   open,
   onOpenChange,
   onStatusChanged,
   organization: organizationProp,
 }: ShiftRequestDetailModalProps) {
+  // Copia actualizada tras definir la compensación de un permiso: vale solo
+  // mientras el padre siga pasando el mismo objeto.
+  const [saved, setSaved] = useState<{ base: ShiftRequest; value: ShiftRequest } | null>(null)
+  const request = saved && saved.base === requestProp ? saved.value : requestProp
   const [loading, setLoading] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [showConfirmDelete, setShowConfirmDelete] = useState(false)
@@ -193,6 +198,11 @@ export function ShiftRequestDetailModal({
     try {
       const isLeave = request.request_type === 'permiso_laboral' || request.metadata?.sub_type === 'permiso_laboral'
       const metadata = (request.metadata || {}) as LeaveIncidentMetadata
+
+      if (isLeave && newStatus === 'aprobado' && !metadata.recovery_method) {
+        toast.error('Primero define cómo se compensa el permiso.')
+        return
+      }
 
       // Si es permiso laboral y se aprueba con descuento en día de trabajo, generar deducción
       if (isLeave && newStatus === 'aprobado' && metadata.recovery_method === 'descuento_dia') {
@@ -764,6 +774,7 @@ export function ShiftRequestDetailModal({
                 <div className="col-span-2 pt-1 text-xs">
                   <span className="text-muted-foreground block mb-1">Mecanismo de Compensación:</span>
                   <div className="p-2.5 rounded-lg bg-muted/40 border border-border/60 font-medium text-foreground">
+                    {!request.metadata.recovery_method && 'Por definir'}
                     {request.metadata.recovery_method === 'cargo_vacaciones' && 'Cargo a Vacaciones anuales'}
                     {request.metadata.recovery_method === 'descuento_dia' && 'Descuento Salarial en Rol de Pagos'}
                     {request.metadata.recovery_method === 'sin_descuento' && 'Falta Autorizada sin Descuento'}
@@ -889,6 +900,17 @@ export function ShiftRequestDetailModal({
               )}
             </div>
 
+            {isPending && isLeave && (!request.metadata?.recovery_method || request.metadata?.source === 'qr') && (
+              <LeaveCompensationPanel
+                key={request.id}
+                request={request}
+                onSaved={(value) => {
+                  if (requestProp) setSaved({ base: requestProp, value })
+                  router.refresh()
+                }}
+              />
+            )}
+
             <div className="pt-2 text-xs space-y-1.5">
               <span className="text-muted-foreground text-xs font-medium block">
                 Motivo / Justificación declarada:
@@ -909,6 +931,8 @@ export function ShiftRequestDetailModal({
             variant="ghost"
             size="sm"
             onClick={handlePrint}
+            disabled={isLeave && !request.metadata?.recovery_method}
+            title={isLeave && !request.metadata?.recovery_method ? 'Define la compensación para imprimir' : undefined}
             className="gap-2 cursor-pointer font-medium w-full sm:w-auto text-muted-foreground hover:text-foreground"
           >
             <Printer className="h-4 w-4" />
@@ -916,7 +940,7 @@ export function ShiftRequestDetailModal({
           </Button>
 
           <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 [&>*:only-child]:col-span-2">
-            {isPending && !isBiometricIncident && (
+            {isPending && (!isBiometricIncident || request.metadata?.source === 'qr') && (
               <>
                 <Button
                   type="button"
@@ -934,7 +958,7 @@ export function ShiftRequestDetailModal({
                   type="button"
                   size="sm"
                   onClick={() => handleUpdateStatus('aprobado')}
-                  disabled={loading}
+                  disabled={loading || (isLeave && !request.metadata?.recovery_method)}
                   className="bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer gap-1.5 font-semibold"
                 >
                   {loading ? (

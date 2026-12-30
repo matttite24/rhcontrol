@@ -87,7 +87,9 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
 
   // Subtítulo limpio y sin redundancias
   let subtitle = ''
-  if (resolvedType === 'permiso_laboral') {
+  if (resolvedType === 'permiso_laboral' && req.metadata?.source === 'qr' && !req.metadata?.recovery_method) {
+    subtitle = 'Duración por definir'
+  } else if (resolvedType === 'permiso_laboral') {
     const days = req.metadata?.requested_days || 1
     const unit = req.metadata?.leave_unit === 'horas' ? `${req.hours || 1} hrs` : `${days} día(s)`
     subtitle = `${unit} (${formatTimeHHmm(req.start_time) || '08:00'} - ${formatTimeHHmm(req.end_time) || '17:00'})`
@@ -101,6 +103,7 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
     subtitle = `${days} día(s) de descanso legal`
   } else if (resolvedType === 'incidencia_marcacion') {
     subtitle = INCIDENT_TYPE_LABELS[req.metadata?.incident_type] || 'Marcación Biométrica'
+    if (req.start_time) subtitle += ` • ${formatTimeHHmm(req.start_time)}`
   } else {
     subtitle = displayTitle
   }
@@ -196,6 +199,15 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
               </Badge>
             )}
           </div>
+          {isLeavePermission && req.status === 'pendiente' && !req.metadata?.recovery_method && (
+            <Badge
+              variant="outline"
+              className="text-xs h-5 px-1.5 font-medium bg-state-warning-bg text-state-warning-fg border-state-warning-border w-fit"
+              title="Falta definir cómo se compensa este permiso"
+            >
+              Por definir
+            </Badge>
+          )}
           {pendingRecovery && (
             <Badge
               variant="outline"
