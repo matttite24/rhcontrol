@@ -13,7 +13,12 @@ import {
   TableHead,
 } from '@/components/ui/table'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
-const ShiftRequestDetailModal = dynamic(() => import('./ShiftRequestDetailModal').then((m) => m.ShiftRequestDetailModal))
+// `loading` da al modal su propio límite de Suspense: sin él, la primera descarga
+// suspende la página entera y se ve un parpadeo.
+const ShiftRequestDetailModal = dynamic(
+  () => import('./ShiftRequestDetailModal').then((m) => m.ShiftRequestDetailModal),
+  { loading: () => null }
+)
 import { ShiftRequestRow } from './ShiftRequestRow'
 import { Clock, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'

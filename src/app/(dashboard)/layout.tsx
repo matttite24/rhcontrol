@@ -15,7 +15,7 @@ export default async function DashboardLayout({
   return (
     <SidebarProvider>
       <AppSidebar currentOrg={currentOrg} organizations={organizations} />
-      <SidebarInset className="flex flex-col min-h-screen min-w-0 overflow-x-hidden">
+      <SidebarInset className="flex flex-col min-h-screen min-w-0 overflow-x-clip">
         {children}
       </SidebarInset>
     </SidebarProvider>

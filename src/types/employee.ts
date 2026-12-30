@@ -276,6 +276,8 @@ export interface LeaveRecoverySchedule {
   end_time_2?: string
   /** Total de horas de las franjas registradas. */
   hours: number
+  /** RRHH confirmó que el empleado cumplió este turno. */
+  completed?: boolean
 }
 
 export interface LeaveIncidentMetadata {

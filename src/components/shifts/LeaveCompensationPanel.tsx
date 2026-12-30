@@ -3,6 +3,8 @@
 import { useEffect, useState, useTransition } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DatePicker } from '@/components/ui/date-picker'
+import { TimePicker } from '@/components/ui/time-picker'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/components/ui/toast'
 import { createClient } from '@/lib/supabase/client'
@@ -92,25 +94,30 @@ export function LeaveCompensationPanel({
             <option value="horas">Por horas</option>
           </select>
         </label>
-        <label className="space-y-1 text-xs">
+        <div className="space-y-1 text-xs">
           <span className="text-muted-foreground">{unit === 'dias' ? 'Primer día' : 'Fecha'}</span>
-          <input type="date" className={SELECT_CLASS} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-        </label>
+          <DatePicker name="leaveStart" value={startDate} onChange={setStartDate} />
+        </div>
         {unit === 'dias' ? (
-          <label className="space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="text-muted-foreground">Día en que regresa</span>
-            <input type="date" className={SELECT_CLASS} value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
-          </label>
+            <DatePicker
+              name="leaveReturn"
+              value={returnDate}
+              minDate={startDate ? nextDay(startDate) : undefined}
+              onChange={setReturnDate}
+            />
+          </div>
         ) : (
           <>
-            <label className="space-y-1 text-xs">
-              <span className="text-muted-foreground">Desde</span>
-              <input type="time" className={SELECT_CLASS} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="text-muted-foreground">Hasta</span>
-              <input type="time" className={SELECT_CLASS} value={endTime} onChange={(e) => setEndTime(e.target.value)} />
-            </label>
+            <div className="space-y-1 text-xs">
+              <span className="text-muted-foreground block">Desde</span>
+              <TimePicker ariaLabel="Desde" className="w-full h-9" value={startTime} onChange={setStartTime} />
+            </div>
+            <div className="space-y-1 text-xs">
+              <span className="text-muted-foreground block">Hasta</span>
+              <TimePicker ariaLabel="Hasta" className="w-full h-9" value={endTime} onChange={setEndTime} />
+            </div>
           </>
         )}
       </div>

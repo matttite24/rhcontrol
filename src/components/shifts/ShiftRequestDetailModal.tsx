@@ -58,6 +58,8 @@ import { OvertimeSettlementMonth } from '@/components/shifts/OvertimeSettlementM
 import { ClosedPayrollLockNotice } from '@/components/shared/ClosedPayrollLockNotice'
 import { formatTimeHHmm, recoveryRanges, recoveryHours } from '@/lib/shifts/time'
 import { roundMoney } from '@/lib/utils/money'
+import { pendingRecoveryHours } from '@/lib/shifts/recovery'
+import { getEcuadorTodayIso } from '@/lib/utils/ecuador-time'
 
 const DAYS_OF_WEEK_MAP: Record<number, DayOfWeek> = {
   0: 'Domingo',
@@ -411,6 +413,7 @@ export function ShiftRequestDetailModal({
         clean.end_time_2 = row.end_time_2
       }
       clean.hours = recoveryHours(clean)
+      if (row.completed) clean.completed = true
       return clean
     })
     if (validRows.length === 0) {
@@ -453,6 +456,7 @@ export function ShiftRequestDetailModal({
 
       toast.success('Fechas de recuperación registradas.')
       setShowRecoveryForm(false)
+      if (requestProp) setSaved({ base: requestProp, value: data as ShiftRequest })
       if (onStatusChanged) onStatusChanged(data as ShiftRequest)
       router.refresh()
     } catch (err: any) {
@@ -461,6 +465,32 @@ export function ShiftRequestDetailModal({
     } finally {
       setSavingRecovery(false)
     }
+  }
+
+  /** Marca o desmarca un turno de recuperación como cumplido. */
+  async function toggleRecoveryCompleted(index: number) {
+    if (!request) return
+    const schedules: LeaveRecoverySchedule[] = request.metadata?.recovery_schedules ?? []
+    setSavingRecovery(true)
+    const { data, error } = await supabase
+      .from('shift_requests')
+      .update({
+        metadata: {
+          ...request.metadata,
+          recovery_schedules: schedules.map((rs, i) => (i === index ? { ...rs, completed: !rs.completed } : rs)),
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', request.id)
+      .select('*, employee:employees (id, full_name, national_id, department, position, avatar_url)')
+      .single()
+    setSavingRecovery(false)
+    if (error) {
+      toast.error(error.message)
+      return
+    }
+    if (requestProp) setSaved({ base: requestProp, value: data as ShiftRequest })
+    router.refresh()
   }
 
   async function handleDelete() {
@@ -786,6 +816,12 @@ export function ShiftRequestDetailModal({
                     {request.metadata.recovery_method === 'reemplazo_personal' && `Reemplazo por: ${request.metadata.replacement_employee_name || 'Compañero asignado'}`}
                   </div>
 
+                  {pendingRecoveryHours(request) > 0 && (
+                    <p className="mt-2 font-semibold text-state-warning-fg">
+                      Pendiente de recuperar: {pendingRecoveryHours(request)} h
+                    </p>
+                  )}
+
                   {request.metadata.recovery_method === 'recuperacion_dias' &&
                     request.metadata.recovery_schedules &&
                     request.metadata.recovery_schedules.length > 0 && (
@@ -798,6 +834,17 @@ export function ShiftRequestDetailModal({
                                 ? `${recoveryRanges(rs).map((r) => `${formatTimeHHmm(r.start)} a ${formatTimeHHmm(r.end)}`).join(' y ')} (${recoveryHours(rs)} h)`
                                 : `${rs.hours || 0} horas`}
                             </span>
+                            {isApproved && (
+                              <label className="ml-3 flex items-center gap-1.5 shrink-0 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(rs.completed)}
+                                  disabled={savingRecovery || (!rs.completed && rs.date > getEcuadorTodayIso())}
+                                  onChange={() => toggleRecoveryCompleted(idx)}
+                                />
+                                Cumplido
+                              </label>
+                            )}
                           </div>
                         ))}
                       </div>

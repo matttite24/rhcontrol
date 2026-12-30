@@ -12,6 +12,7 @@ import { Eye, Pencil, FileText, CalendarClock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getInitials, formatAuthorizedDates } from '@/lib/shifts/format'
 import { formatTimeHHmm } from '@/lib/shifts/time'
+import { pendingRecoveryHours } from '@/lib/shifts/recovery'
 
 /** Tipos de novedad que hoy soportan edición mientras están 'pendiente'. */
 export const EDITABLE_TYPES = new Set(['horas_extras', 'solicitud_vacaciones'])
@@ -84,6 +85,8 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
     req.status === 'aprobado' &&
     req.metadata?.recovery_method === 'recuperacion_dias' &&
     (!req.metadata?.recovery_schedules || req.metadata.recovery_schedules.length === 0)
+
+  const owedHours = isLeavePermission ? pendingRecoveryHours(req) : 0
 
   // Subtítulo limpio y sin redundancias
   let subtitle = ''
@@ -206,6 +209,14 @@ export function ShiftRequestRow({ request: req, documentCode, onOpenDetail, onOp
               title="Falta definir cómo se compensa este permiso"
             >
               Por definir
+            </Badge>
+          )}
+          {owedHours > 0 && !pendingRecovery && (
+            <Badge
+              variant="outline"
+              className="text-xs h-5 px-1.5 font-medium bg-state-warning-bg text-state-warning-fg border-state-warning-border w-fit"
+            >
+              Faltan {owedHours} h
             </Badge>
           )}
           {pendingRecovery && (
