@@ -893,7 +893,7 @@ export function ShiftRequestDetailModal({
               <span className="text-muted-foreground text-xs font-medium block">
                 Motivo / Justificación declarada:
               </span>
-              <p className="p-3 rounded-lg bg-muted/30 border border-border/60 text-foreground italic leading-relaxed">
+              <p className="p-3 rounded-lg bg-muted/30 border border-border/60 text-foreground italic leading-relaxed whitespace-pre-line">
                 "{request.reason || 'Sin justificación descrita.'}"
               </p>
             </div>

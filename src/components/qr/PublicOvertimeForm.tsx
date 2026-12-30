@@ -12,6 +12,57 @@ import { submitPublicOvertimeAction, verifyPublicEmployeeAction, type PublicOver
 const formatDay = (iso: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString('es-EC', { ...options, timeZone: 'UTC' })
 
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
+const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'))
+
+const SELECT_CLASS =
+  'h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-transparent text-center text-lg tabular-nums outline-none focus-visible:ring-1 focus-visible:ring-ring'
+
+/**
+ * Hora en formato 24 h con dos listas. El input type="time" nativo muestra
+ * AM/PM según la configuración del celular y no se puede forzar.
+ */
+function TimeSelect({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const [hour = '', minute = '00'] = value ? value.split(':') : []
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-1.5 text-sm font-medium">{label}</legend>
+      <div className="flex items-center gap-2">
+        <select
+          required
+          aria-label={`${label}: hora`}
+          className={SELECT_CLASS}
+          value={hour}
+          onChange={(e) => onChange(e.target.value ? `${e.target.value}:${minute}` : '')}
+        >
+          <option value="">Hora</option>
+          {HOURS.map((h) => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
+        <span aria-hidden className="font-semibold">
+          :
+        </span>
+        <select
+          aria-label={`${label}: minutos`}
+          className={SELECT_CLASS}
+          value={minute}
+          disabled={!hour}
+          onChange={(e) => onChange(`${hour}:${e.target.value}`)}
+        >
+          {MINUTES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+    </fieldset>
+  )
+}
+
 interface PublicOvertimeFormProps {
   token: string
   today: string
@@ -23,6 +74,7 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
   const [startTime, setStartTime] = useState('')
   const [endTime, setEndTime] = useState('')
   const [reason, setReason] = useState('')
+  const [authorizedBy, setAuthorizedBy] = useState('')
   const [result, setResult] = useState<PublicOvertimeResult | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -39,7 +91,7 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
           else setResult(check)
           return
         }
-        setResult(await submitPublicOvertimeAction({ token, nationalId, startTime, endTime, reason }))
+        setResult(await submitPublicOvertimeAction({ token, nationalId, startTime, endTime, reason, authorizedBy }))
       } catch {
         setResult({ success: false, error: 'Sin conexión. Inténtalo de nuevo.' })
       }
@@ -55,6 +107,9 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
           <span className="font-mono font-semibold text-foreground">{result.code}</span>. Recursos
           Humanos la revisará.
         </p>
+        <p className="mt-3 rounded-lg border bg-muted/40 p-3 text-sm">
+          RRHH verificará que las marcaciones biométricas coincidan con el reporte enviado.
+        </p>
         <Button
           variant="outline"
           className="mt-5 w-full"
@@ -65,6 +120,7 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
             setStartTime('')
             setEndTime('')
             setReason('')
+            setAuthorizedBy('')
           }}
         >
           Registrar otra
@@ -119,26 +175,35 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
               {formatDay(today, { day: 'numeric', month: 'long', year: 'numeric' })}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="startTime">Desde</Label>
-              <Input id="startTime" type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="endTime">Hasta</Label>
-              <Input id="endTime" type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} />
-            </div>
+          <div className="space-y-3">
+            <TimeSelect label="Desde" value={startTime} onChange={setStartTime} />
+            <TimeSelect label="Hasta" value={endTime} onChange={setEndTime} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="reason">Trabajo realizado</Label>
             <Textarea
               id="reason"
               required
-              minLength={5}
+              minLength={10}
+              placeholder="Mínimo 10 caracteres"
               maxLength={500}
               rows={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="authorizedBy">Autorizado por</Label>
+            <Input
+              id="authorizedBy"
+              required
+              minLength={3}
+              maxLength={80}
+              autoComplete="off"
+              placeholder="Nombre del jefe que autorizó"
+              className="h-11 text-base"
+              value={authorizedBy}
+              onChange={(e) => setAuthorizedBy(e.target.value)}
             />
           </div>
         </>

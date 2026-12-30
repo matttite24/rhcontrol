@@ -34,6 +34,9 @@ export interface PrintOvertimeData {
   accentHex?: string
 }
 
+/** El motivo puede venir del formulario público del QR: nunca se inserta como HTML. */
+const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
 export function printOvertimeDocument(data: PrintOvertimeData) {
   const { orgLegalName } = resolveOrgHeaderFields(data.organization, data.organizationName)
   const accentHex =
@@ -69,7 +72,7 @@ export function printOvertimeDocument(data: PrintOvertimeData) {
       </tr>
       <tr>
         <td class="key">Motivo y Justificación</td>
-        <td>${data.reason || 'Labores extraordinarias acordadas con la jefatura inmediata.'}</td>
+        <td style="white-space:pre-line">${escapeHtml(data.reason || 'Labores extraordinarias acordadas con la jefatura inmediata.')}</td>
       </tr>
     </table>
 

@@ -29,6 +29,7 @@ export interface PublicOvertimeInput {
   startTime: string
   endTime: string
   reason: string
+  authorizedBy: string
 }
 
 export type PublicOvertimeResult =
@@ -138,12 +139,16 @@ export async function submitPublicOvertimeAction(input: PublicOvertimeInput): Pr
     const startTime = String(input?.startTime ?? '')
     const endTime = String(input?.endTime ?? '')
     const reason = String(input?.reason ?? '').trim()
+    const authorizedBy = String(input?.authorizedBy ?? '').trim().replace(/\s+/g, ' ')
 
     const time = /^([01]\d|2[0-3]):[0-5]\d$/
     if (nationalId.length < 5) return fail('Ingresa tu número de cédula.')
     if (!time.test(startTime) || !time.test(endTime)) return fail('Indica la hora de inicio y de fin.')
     if (startTime === endTime) return fail('La hora de fin debe ser distinta a la de inicio.')
-    if (reason.length < 5 || reason.length > 500) return fail('Describe el trabajo realizado (5 a 500 caracteres).')
+    if (reason.length < 10 || reason.length > 500) return fail('Describe el trabajo realizado (10 a 500 caracteres).')
+    if (authorizedBy.length < 3 || authorizedBy.length > 80) {
+      return fail('Escribe el nombre del jefe que autorizó (3 a 80 caracteres).')
+    }
 
     const hours = hoursBetween(startTime, endTime)
     if (hours > QR_MAX_HOURS_PER_REQUEST) {
@@ -230,7 +235,7 @@ export async function submitPublicOvertimeAction(input: PublicOvertimeInput): Pr
       employee_id: employeeId,
       request_type: 'horas_extras',
       title: `[${code}] Horas Extras (${hours} hrs) - ${overtimeType === 'suplementaria_50' ? '50% Recargo' : '100% Extraordinaria'}`,
-      reason,
+      reason: `${reason}\nAutorizado por: ${authorizedBy}`,
       date,
       start_time: startTime,
       end_time: endTime,
@@ -247,6 +252,7 @@ export async function submitPublicOvertimeAction(input: PublicOvertimeInput): Pr
         end_time_2: null,
         requested_at: new Date().toISOString(),
         source: 'qr',
+        authorized_by: authorizedBy,
       },
     })
     if (insertError) throw insertError
