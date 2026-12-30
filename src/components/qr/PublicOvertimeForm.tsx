@@ -135,6 +135,7 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
         <Label htmlFor="nationalId">Cédula</Label>
         <Input
           id="nationalId"
+          className="h-11 text-base md:text-base"
           required
           inputMode="numeric"
           autoComplete="off"
@@ -183,6 +184,7 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
             <Label htmlFor="reason">Trabajo realizado</Label>
             <Textarea
               id="reason"
+              className="text-base md:text-base"
               required
               minLength={10}
               placeholder="Mínimo 10 caracteres"
@@ -201,7 +203,7 @@ export function PublicOvertimeForm({ token, today }: PublicOvertimeFormProps) {
               maxLength={80}
               autoComplete="off"
               placeholder="Nombre del jefe que autorizó"
-              className="h-11 text-base"
+              className="h-11 text-base md:text-base"
               value={authorizedBy}
               onChange={(e) => setAuthorizedBy(e.target.value)}
             />
